@@ -198,3 +198,38 @@ test('card moves persist, reject invalid destinations, and keep boards private',
   await start();
   await order([['C'], ['B','A','D']]);
 });
+
+test('card details survive edits, moves and restarts and can be cleared', async t => {
+  const {call, credentials, start, stop} = await setup(t);
+  const owner = (await call('signup', 201, credentials)).sid;
+  const other = (await call('signup', 201, {...credentials, email:'other@example.com'})).sid;
+  const create = async (path, name) => (await call(path, 201, {name}, owner)).data.id;
+  const lists = 'boards/' + await create('boards', 'Projects') + '/lists';
+  const from = await create(lists, 'Open');
+  const to = await create(lists, 'Closed');
+  const cards = id => lists + '/' + id + '/cards';
+  const details = {
+    description:'Pack lunch\nMeet at the trailhead', dueDate:'2028-02-29',
+    labels:['Outdoor', 'Family'], checklist:[{text:'Water',done:true}, {text:'Map',done:false}]
+  };
+  const card = (await call(cards(from), 201, {name:'Hike', details}, owner)).data;
+  assert.deepEqual(card.details, details);
+  const path = cards(from) + '/' + card.id;
+  const patch = (data, status = 200, cookie = owner) => call(path, status, {name:'Walk', ...data}, cookie, {}, 'PATCH');
+  await call(cards(from), 404, undefined, other);
+  await patch({details}, 404, other);
+  for (const invalid of [{dueDate:'2027-02-29'}, {labels:['']}, {checklist:[{text:'Map',done:1}]}, {description:'x'.repeat(5001)}]) {
+    await patch({details:{...details,...invalid}}, 400);
+  }
+  assert.deepEqual((await patch({})).data.details, details);
+  details.checklist[1].done = true;
+  await patch({details});
+  const moved = await call(path, 200, {listId:to, beforeId:null}, owner, {}, 'PUT');
+  assert.deepEqual(moved.data[0].cards[0].details, details);
+  await stop();
+  await start();
+  assert.deepEqual((await call(lists, 200, undefined, owner)).data[1].cards[0].details, details);
+  const empty = {description:'', dueDate:'', labels:[], checklist:[]};
+  await call(cards(to) + '/' + card.id, 200, {name:'Walk', details:empty}, owner, {}, 'PATCH');
+  assert.deepEqual((await call(cards(to), 200, undefined, owner)).data[0].details, empty);
+});

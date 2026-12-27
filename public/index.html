@@ -85,6 +85,28 @@
         <label for="item-name">Board name</label>
         <input id="item-name" required maxlength="80" autocomplete="off">
       </div>
+      <fieldset id="details" hidden disabled>
+        <label for="description">Description</label>
+        <textarea id="description" rows="3" maxlength="5000" placeholder="Add notes or context"></textarea>
+        <div class="detail-fields">
+          <div>
+            <label for="due-date">Due date</label>
+            <input id="due-date" type="date" min="0001-01-01" max="9999-12-31">
+          </div>
+          <div>
+            <label for="labels">Labels <small>Separate with commas</small></label>
+            <input id="labels" placeholder="Work, Urgent" autocomplete="off">
+            <div id="label-preview" class="tags"></div>
+          </div>
+        </div>
+        <div class="check-heading">Checklist <span id="count"></span></div>
+        <progress id="progress" aria-label="Checklist progress" hidden></progress>
+        <div id="items"></div>
+        <div class="new-item">
+          <input id="new-item" aria-label="New checklist item" placeholder="Add a checklist item" maxlength="200" autocomplete="off">
+          <button type="button" id="add-item">Add</button>
+        </div>
+      </fieldset>
       <p role="alert"></p>
       <footer>
         <button type="button" id="delete-card" hidden>Delete card</button>
@@ -93,6 +115,13 @@
       </footer>
     </form>
   </dialog>
+  <template id="check-row">
+    <div class="check-row">
+      <input type="checkbox">
+      <input type="text" maxlength="200" required>
+      <button type="button" title="Remove item">×</button>
+    </div>
+  </template>
   <aside aria-hidden="true"><img src="/tasks.svg" alt=""></aside>
 </body>
 </html>

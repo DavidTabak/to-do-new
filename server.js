@@ -12,9 +12,32 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/drag.js', ['drag.js', 'text/javascript']],
+  ['/details.js', ['details.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/tasks.svg', ['tasks.svg', 'image/svg+xml']]
 ]);
+
+function detailError(details) {
+  const {description, dueDate, labels, checklist} = details ?? {};
+  if (typeof description !== 'string' || description.length > 5000) return 'Use up to 5,000 characters for the description.';
+  if (dueDate !== '') {
+    if (typeof dueDate !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 'Enter a valid due date.';
+    const date = new Date(dueDate);
+    if (isNaN(date.getTime()) || date.toISOString().slice(0,10) !== dueDate) return 'Enter a valid due date.';
+  }
+  const validText = (value, max) => typeof value === 'string' && value.trim() && value.length <= max && !/[\x00-\x1f]/.test(value);
+  if (!Array.isArray(labels) || labels.length > 12 || labels.some(label => !validText(label, 32) || label.includes(','))) {
+    return 'Use up to 12 labels of 32 characters each.';
+  }
+  if (!Array.isArray(checklist) || checklist.length > 100 ||
+      checklist.some(item => !validText(item?.text, 200) || typeof item.done !== 'boolean')) {
+    return 'Use up to 100 checklist items, each with 1 to 200 characters.';
+  }
+}
+
+function cardData({id, name, details}) {
+  return details ? {id, name, details: JSON.parse(details)} : {id, name};
+}
 
 export function makeServer(file) {
   const db = new DatabaseSync(file);
@@ -38,6 +61,7 @@ export function makeServer(file) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
       position INTEGER NOT NULL DEFAULT 0,
+      details TEXT,
       name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 200)
     );
     CREATE INDEX IF NOT EXISTS cards_list ON cards(list_id, id);
@@ -48,6 +72,9 @@ export function makeServer(file) {
       ALTER TABLE cards ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
       UPDATE cards SET position=id;
       COMMIT;`);
+  }
+  if (!db.prepare('PRAGMA table_info(cards)').all().some(col => col.name === 'details')) {
+    db.exec('ALTER TABLE cards ADD COLUMN details TEXT');
   }
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
   const listBoards = db.prepare('SELECT id, name FROM boards WHERE owner_id=? ORDER BY id DESC');
@@ -60,9 +87,10 @@ export function makeServer(file) {
   const renameList = db.prepare('UPDATE lists SET name=? WHERE board_id=? AND id=? RETURNING id,name');
   const deleteList = db.prepare('DELETE FROM lists WHERE board_id=? AND id=? RETURNING id');
   const findList = db.prepare('SELECT id FROM lists WHERE board_id=? AND id=?');
-  const listCards = db.prepare('SELECT id, name FROM cards WHERE list_id=? ORDER BY position,id');
-  const addCard = db.prepare(`INSERT INTO cards(list_id,name,position)
-    SELECT ?, ?, COALESCE(MAX(position),-1)+1 FROM cards WHERE list_id=? RETURNING id,name`);
+  const cardRows = db.prepare('SELECT id, name, details FROM cards WHERE list_id=? ORDER BY position,id');
+  const listCards = id => cardRows.all(id).map(cardData);
+  const addCard = db.prepare(`INSERT INTO cards(list_id,name,details,position)
+    SELECT ?, ?, ?, COALESCE(MAX(position),-1)+1 FROM cards WHERE list_id=? RETURNING id,name,details`);
   const locateCard = db.prepare('SELECT id FROM cards WHERE list_id=? AND id=?');
   const placeCard = db.prepare('UPDATE cards SET list_id=?, position=? WHERE id=?');
 
@@ -70,20 +98,20 @@ export function makeServer(file) {
     db.exec('BEGIN IMMEDIATE');
     try {
       if (!findList.get(board, destination) || !locateCard.get(source, card)) return null;
-      const ids = listCards.all(destination).map(row => row.id).filter(id => id !== card);
+      const ids = cardRows.all(destination).map(row => row.id).filter(id => id !== card);
       const index = before === null ? ids.length : ids.indexOf(before);
       if (index < 0) return null;
       ids.splice(index, 0, card);
       ids.forEach((id, position) => placeCard.run(destination, position, id));
-      const result = [{id: destination, cards: listCards.all(destination)}];
-      if (source !== destination) result.push({id: source, cards: listCards.all(source)});
+      const result = [{id: destination, cards: listCards(destination)}];
+      if (source !== destination) result.push({id: source, cards: listCards(source)});
       db.exec('COMMIT');
       return result;
     } finally {
       if (db.isTransaction) db.exec('ROLLBACK');
     }
   }
-  const editCard = db.prepare('UPDATE cards SET name=? WHERE list_id=? AND id=? RETURNING id,name');
+  const editCard = db.prepare('UPDATE cards SET name=?, details=COALESCE(?,details) WHERE list_id=? AND id=? RETURNING id,name,details');
   const deleteCard = db.prepare('DELETE FROM cards WHERE list_id=? AND id=? RETURNING id');
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -113,7 +141,7 @@ export function makeServer(file) {
       if (cardRoute || boardRoute || (req.method === 'GET' && path === '/api/me')) {
         let name, body;
         if (['POST','PATCH','PUT'].includes(req.method)) {
-          body = await readBody();
+          body = await readBody(cardRoute ? 160000 : 4096);
           if (res.writableEnded) return;
           if (req.method !== 'PUT') name = typeof body?.name === 'string' ? body.name.trim() : '';
         }
@@ -134,9 +162,16 @@ export function makeServer(file) {
           if (!Number.isSafeInteger(parent) || !findBoard.get(owner, id) || !findList.get(id, parent)) {
             return error(404, 'List not found.');
           }
+          let details = null;
+          if (name !== undefined && body.details !== undefined) {
+            const message = detailError(body.details);
+            if (message) return error(400, message);
+            const {description, dueDate, labels, checklist} = body.details;
+            details = JSON.stringify({description, dueDate, labels, checklist: checklist.map(({text, done}) => ({text, done}))});
+          }
           if (!cardRoute[3]) {
-            if (req.method === 'POST') return reply(201, addCard.get(parent, name, parent));
-            if (req.method === 'GET') return reply(200, listCards.all(parent));
+            if (req.method === 'POST') return reply(201, cardData(addCard.get(parent, name, details, parent)));
+            if (req.method === 'GET') return reply(200, listCards(parent));
             return error(405, 'Method not allowed.');
           }
           const target = Number(cardRoute[3]);
@@ -151,10 +186,11 @@ export function makeServer(file) {
             return changed ? reply(200, changed) : error(409, 'Could not move card. Reopen the board and try again.');
           }
           let card;
-          if (req.method === 'PATCH') card = editCard.get(name, parent, target);
+          if (req.method === 'PATCH') card = editCard.get(name, details, parent, target);
           else if (req.method === 'DELETE') card = deleteCard.get(parent, target);
           else return error(405, 'Method not allowed.');
-          return card ? reply(200, card) : error(404, 'Card not found.');
+          if (!card) return error(404, 'Card not found.');
+          return reply(200, req.method === 'DELETE' ? card : cardData(card));
         }
         const [, , lists, listId] = boardRoute;
         if (lists) {
@@ -162,7 +198,7 @@ export function makeServer(file) {
           if (!listId) {
             if (req.method === 'GET') {
               const rows = boardLists.all(id);
-              for (const row of rows) row.cards = listCards.all(row.id);
+              for (const row of rows) row.cards = listCards(row.id);
               return reply(200, rows);
             }
             if (req.method === 'POST') return reply(201, addList.get(id, name));
@@ -209,12 +245,12 @@ export function makeServer(file) {
       } else if (++limit.count > 15) {
         return error(429, 'Too many attempts. Try again in a minute.');
       }
-      async function readBody() {
+      async function readBody(maxLength = 4096) {
         let raw = '';
         req.setEncoding('utf8');
         for await (const chunk of req) {
           raw += chunk;
-          if (raw.length > 4096) return error(413, 'Request too large.');
+          if (raw.length > maxLength) return error(413, 'Request too large.');
         }
         try { return JSON.parse(raw); }
         catch { return error(400, 'Invalid request.'); }

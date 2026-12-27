@@ -28,6 +28,12 @@ Open a board and choose **Add list**. Give the list a name, then select **Add li
 
 Choose **Add card** under a list, enter a title of up to 200 characters, and select **Add card** to save it. Select a card to edit its title or choose **Delete card** and confirm. Deleting a list or board also deletes its cards.
 
+## Card details
+
+When creating or editing a card, you can add a description, a due date, and labels separated by commas. Add checklist items with **Enter** or **Add**. Check off completed items, edit their text, or use **×** to remove them. Save the card to keep your changes.
+
+Cards show labels, a due date, and checklist progress on the board. Overdue dates use your local calendar. Details stay with the card when you move it.
+
 ## Move cards
 
 Drag a card within a list or to another list on the same board. The purple line shows where it will land. On a touchscreen, drag the dotted handle. Press Escape during a drag to cancel.

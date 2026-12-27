@@ -1,4 +1,5 @@
 import { enableDragging } from './drag.js';
+import { loadDetails, readDetails, showSummary } from './details.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#auth form');
@@ -119,6 +120,7 @@ function renderCards(column, listId, cards) {
     button.className = 'card';
     button.dataset.card = card.id;
     button.textContent = card.name;
+    showSummary(button, card.details);
     button.setAttribute('aria-describedby', 'move-help');
     const grip = document.createElement('span');
     grip.className = 'grip';
@@ -202,10 +204,14 @@ function edit(action, type = 'board', item = selected, listId) {
   itemName.placeholder = {board:'e.g. Weekend plans', list:'e.g. In progress', card:'What needs doing?'}[type];
   itemName.maxLength = type === 'card' ? 200 : 80;
   itemName.value = item?.name ?? '';
+  const showDetails = type === 'card' && !deleting;
+  $('#details').hidden = $('#details').disabled = !showDetails;
+  if (showDetails) loadDetails(item?.details);
   $('#delete-card').hidden = action !== 'Edit';
   $('#save').textContent = ['Rename', 'Edit'].includes(action) ? 'Save changes' : title;
   $('#save').classList.toggle('danger', deleting);
   if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
   if (deleting) $('#cancel').focus();
   else itemName.select();
 }
@@ -220,7 +226,9 @@ $('#editor').onsubmit = event => {
     if (type === 'card') base += '/' + listId + '/cards';
     const path = item ? base + '/' + item.id : base;
     const method = {Create:'POST', Add:'POST', Rename:'PATCH', Edit:'PATCH', Delete:'DELETE'}[action];
-    const result = await api(path, method, {name});
+    const payload = {name};
+    if (type === 'card' && action !== 'Delete') payload.details = readDetails();
+    const result = await api(path, method, payload);
     dialog.close();
     if (type === 'card') {
       const column = columns.querySelector('[data-id="' + listId + '"]');
@@ -235,6 +243,11 @@ $('#editor').onsubmit = event => {
     } else if (action === 'Rename') renderBoards([], result);
     else await listBoards();
   });
+};
+dialog.onclose = () => {
+  if (dialog.open) return;
+  editing = null;
+  loadDetails();
 };
 dialog.oncancel = event => { if (busy) event.preventDefault(); };
 $('#cancel').onclick = () => dialog.close();
