@@ -4,6 +4,7 @@ export function watchLive({refresh, relevant, signedOut, checkSession}) {
   let socket, retry, timer;
   let stopped = false;
   let pending = false;
+  let boardPending = true;
   let loading = false;
   let delay = 500;
 
@@ -16,13 +17,18 @@ export function watchLive({refresh, relevant, signedOut, checkSession}) {
     timer = null;
     pending = false;
     loading = true;
+    const includeBoard = boardPending;
+    boardPending = false;
     let wait = 120;
     try {
-      if (!await refresh()) pending = true;
-      else if (socket.readyState === WebSocket.OPEN) status.textContent = '';
+      if (!await refresh(includeBoard)) {
+        pending = true;
+        boardPending ||= includeBoard;
+      } else if (socket.readyState === WebSocket.OPEN) status.textContent = '';
     } catch {
       if (!stopped) status.textContent = 'Retrying update…';
       pending = true;
+      boardPending ||= includeBoard;
       wait = 2000;
     } finally {
       loading = false;
@@ -37,11 +43,13 @@ export function watchLive({refresh, relevant, signedOut, checkSession}) {
     socket = new WebSocket(url);
     socket.onopen = () => {
       delay = 500;
+      boardPending = true;
       schedule();
     };
     socket.onmessage = message => {
       const event = JSON.parse(message.data);
-      if (relevant(event)) schedule();
+      boardPending ||= relevant(event);
+      schedule();
     };
     socket.onclose = async event => {
       if (stopped) return;

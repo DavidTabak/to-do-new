@@ -20,6 +20,7 @@ export function setupSharing(api, run, listBoards) {
     inbox.replaceChildren();
     for (const invite of invitations) {
       const row = element('div', '', 'invitation');
+      row.dataset.invitation = invite.id;
       const info = element('div', '');
       info.append(element('strong', invite.name), element('p', 'Invited by ' + invite.email + ' as ' + invite.role));
       row.append(info);

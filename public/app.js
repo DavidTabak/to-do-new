@@ -2,6 +2,7 @@ import { enableDragging } from './drag.js';
 import { setupSharing } from './sharing.js';
 import { renderComments, showCommentCount } from './comments.js';
 import { watchLive } from './live.js';
+import { setupNotifications } from './notifications.js';
 import { loadDetails, readDetails, showSummary, loadAssignees, readAssignees } from './details.js';
 
 const $ = selector => document.querySelector(selector);
@@ -18,6 +19,7 @@ let busy = false;
 let revision = 0;
 let stopLive;
 const sharing = setupSharing(api, run, listBoards);
+const notifications = setupNotifications(api, run, openNotification);
 
 function renderAccount(email) {
   revision++;
@@ -27,6 +29,7 @@ function renderAccount(email) {
   const signedIn = Boolean(email);
   dialog.close();
   sharing.reset();
+  notifications.reset();
   itemName.value = '';
   editing = null;
   columns.replaceChildren();
@@ -45,7 +48,7 @@ function renderAccount(email) {
   if (signedIn) {
     stopLive = watchLive({
       refresh:refreshLive,
-      relevant:event => !selected || event.boardId === selected.id,
+      relevant:event => event.type !== 'notifications' && (!selected || event.boardId === selected.id),
       checkSession:async () => (await api('me')).email === email,
       signedOut:() => renderAccount(null)
     });
@@ -130,25 +133,23 @@ const dragging = enableDragging($('#lists'), (card, destination, before) => {
   });
 });
 
-function openCard(action, card, listId) {
-  run(async () => {
-    const path = 'boards/' + selected.id;
-    const thread = card && path + '/lists/' + listId + '/cards/' + card.id + '/comments';
-    const [{members}, comments] = await Promise.all([api(path + '/members'), thread ? api(thread) : []]);
-    loadAssignees(members, card?.assignees);
-    edit(action, 'card', card, listId);
-    if (!thread) return;
-    renderComments(comments);
-    $('#post-comment').onclick = () => run(async () => {
-      const box = $('#comment');
-      const text = box.value;
-      await api(thread, 'POST', {text});
-      if (text === box.value) box.value = '';
-      const updated = await api(thread);
-      renderComments(updated);
-      showCommentCount(columns.querySelector('[data-card="' + card.id + '"]'), updated.length);
-      return box;
-    });
+async function openCard(action, card, listId) {
+  const path = 'boards/' + selected.id;
+  const thread = card && path + '/lists/' + listId + '/cards/' + card.id + '/comments';
+  const [{members}, comments] = await Promise.all([api(path + '/members'), thread ? api(thread) : []]);
+  loadAssignees(members, card?.assignees);
+  edit(action, 'card', card, listId);
+  if (!thread) return;
+  renderComments(comments);
+  $('#post-comment').onclick = () => run(async () => {
+    const box = $('#comment');
+    const text = box.value;
+    await api(thread, 'POST', {text});
+    if (text === box.value) box.value = '';
+    const updated = await api(thread);
+    renderComments(updated);
+    showCommentCount(columns.querySelector('[data-card="' + card.id + '"]'), updated.length);
+    return box;
   });
 }
 
@@ -171,7 +172,7 @@ function renderCards(column, listId, cards) {
       grip.setAttribute('aria-hidden', 'true');
       button.append(grip);
     }
-    button.onclick = () => openCard(view ? 'View' : 'Edit', card, listId);
+    button.onclick = () => run(() => openCard(view ? 'View' : 'Edit', card, listId));
     container.append(button);
   }
 }
@@ -192,7 +193,7 @@ function renderLists(lists) {
     const add = column.querySelector('.add-card');
     add.hidden = selected.role === 'viewer';
     add.setAttribute('aria-label', 'Add card to ' + list.name);
-    add.onclick = () => openCard('Add', null, list.id);
+    add.onclick = () => run(() => openCard('Add', null, list.id));
     renderCards(column, list.id, list.cards);
     columns.append(column);
   }
@@ -213,7 +214,7 @@ function renderBoards(boards, board = null) {
   $('#title').textContent = board?.name ?? 'My boards';
   document.title = $('#title').textContent + ' · TaskFlow';
   grid.replaceChildren();
-  $('#empty').hidden = Boolean(board) || boards.length > 0;
+  $('#empty').hidden = Boolean(board) || boards.length > 0 || !$('#invitations').hidden;
   $('#empty h2').textContent = 'Create your first board';
   $('#empty p').textContent = 'Choose New board to give your project a home.';
   for (const item of boards) {
@@ -224,16 +225,31 @@ function renderBoards(boards, board = null) {
     role.className = 'tile-role';
     role.textContent = item.role;
     tile.append(role);
-    tile.onclick = () => run(async () => {
-      const path = 'boards/' + item.id;
-      const [board, lists] = await Promise.all([api(path), api(path + '/lists')]);
-      renderBoards([], board);
-      renderLists(lists);
-      $('#lists').scrollLeft = 0;
-      return $('#back');
-    });
+    tile.onclick = () => run(() => openBoard(item.id));
     grid.append(tile);
   }
+}
+
+async function openBoard(id, cardId) {
+  const path = 'boards/' + id;
+  const [board, lists] = await Promise.all([api(path), api(path + '/lists')]);
+  renderBoards([], board);
+  renderLists(lists);
+  $('#lists').scrollLeft = 0;
+  if (cardId) {
+    for (const list of lists) {
+      const card = list.cards.find(item => item.id === cardId);
+      if (card) return openCard(board.role === 'viewer' ? 'View' : 'Edit', card, list.id);
+    }
+    throw new Error('This card is no longer available.');
+  }
+  return $('#back');
+}
+
+async function openNotification(item) {
+  if (item.kind !== 'invitation') return openBoard(item.boardId, item.cardId);
+  await listBoards();
+  return $('#inbox [data-invitation="' + item.invitationId + '"] .primary');
 }
 
 async function listBoards() {
@@ -261,10 +277,14 @@ function refreshEditor(lists) {
   editing.stale = true;
 }
 
-async function refreshLive() {
+async function refreshLive(includeBoard) {
   if (busy || dragging()) return false;
   const stamp = revision;
   const stale = () => stamp !== revision || busy || dragging();
+  const feed = await api('notifications');
+  if (stale()) return false;
+  notifications.render(feed);
+  if (!includeBoard) return true;
   const board = selected;
   if (!board) {
     const [boards, invitations] = await Promise.all([api('boards'), api('invitations')]);
@@ -321,7 +341,10 @@ async function account(action, data) {
   const result = await api(action, action === 'me' ? 'GET' : 'POST', data);
   signup = false;
   renderAccount(result.email);
-  if (result.email) await listBoards();
+  if (result.email) {
+    await listBoards();
+    notifications.render(await api('notifications'));
+  }
 }
 
 function edit(action, type = 'board', item = selected, listId) {

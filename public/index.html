@@ -14,7 +14,17 @@
       <path d="M9 18l6 6 12-13" fill="none" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>TaskFlow
       <small id="live-status" role="status"></small>
-      <div id="account" hidden><span></span><button id="logout">Log out</button></div>
+      <div id="account" hidden>
+        <span></span>
+        <button id="bell" aria-label="Notifications" aria-haspopup="dialog" aria-controls="notifications">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18.5 10a6.5 6.5 0 0 0-13 0C5.5 15 3 15 3 17.5h18C21 15 18.5 15 18.5 10ZM10 20.5a2.5 2.5 0 0 0 4 0M12 2v1.5"/>
+          </svg>
+          <b id="unread" hidden></b>
+        </button>
+        <span id="notification-status" class="sr-only" role="status"></span>
+        <button id="logout">Log out</button>
+      </div>
     </header>
     <section id="auth">
       <h1>Welcome back</h1>
@@ -152,6 +162,18 @@
     <p role="alert"></p>
     <p role="status" id="invite-status"></p>
     <div id="roster"></div>
+  </dialog>
+  <dialog id="notifications" aria-labelledby="notifications-title">
+    <div class="panel-heading">
+      <h2 id="notifications-title">Notifications</h2>
+      <button id="close-notifications" aria-label="Close notifications">×</button>
+    </div>
+    <div class="feed-heading">
+      <span id="unread-summary"></span>
+      <button id="mark-all">Mark all as read</button>
+    </div>
+    <p role="alert"></p>
+    <div id="feed"></div>
   </dialog>
   <template id="check-row">
     <div class="check-row">
