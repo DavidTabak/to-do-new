@@ -23,7 +23,31 @@ function showLabels(container, names) {
   }
 }
 
-export function showSummary(button, details) {
+export function loadAssignees(members, assigned = []) {
+  const group = $('#assignees');
+  group.replaceChildren();
+  for (const member of members) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = member.id;
+    input.checked = assigned.some(person => person.id === member.id);
+    label.append(input, member.email);
+    group.append(label);
+  }
+}
+
+export function readAssignees() {
+  return Array.from($('#assignees').querySelectorAll(':checked'), box => Number(box.value));
+}
+
+export function showSummary(button, {details, assignees}) {
+  if (assignees?.length) {
+    const row = document.createElement('span');
+    row.className = 'summary';
+    for (const person of assignees) badge(row, person.email, 'assignee');
+    button.append(row);
+  }
   if (!details) return;
   const {description, dueDate, labels, checklist} = details;
   if (labels.length) {

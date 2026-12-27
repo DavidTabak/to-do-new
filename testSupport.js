@@ -33,5 +33,20 @@ export async function setup(t) {
   const signup = async email => (await call('signup', 201, {...credentials, email})).sid;
   const request = async (sid, path, body, status = body ? 201 : 200, method) =>
     (await call(path, status, body, sid, {}, method)).data;
-  return {call, credentials, start, stop, signup, request};
+  async function sharedBoard() {
+    const owner = await signup('owner@example.com');
+    const editor = await signup('editor@example.com');
+    const viewer = await signup('viewer@example.com');
+    const path = 'boards/' + (await request(owner, 'boards', {name:'Project'})).id;
+    for (const [sid, role] of [[editor, 'editor'], [viewer, 'viewer']]) {
+      const invite = await request(owner, path + '/invitations', {email:role + '@example.com', role});
+      await request(sid, 'invitations/' + invite.id, {action:'accept'}, 200);
+    }
+    const lists = path + '/lists';
+    const from = (await request(owner, lists, {name:'Open'})).id;
+    const to = (await request(owner, lists, {name:'Done'})).id;
+    const {members} = await request(owner, path + '/members');
+    return {owner, editor, viewer, path, members, lists, from, to, cards:lists + '/' + from + '/cards'};
+  }
+  return {call, credentials, start, stop, signup, request, sharedBoard};
 }
