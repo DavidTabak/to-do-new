@@ -1,6 +1,6 @@
 # TaskFlow
 
-TaskFlow is a lightweight to-do app built with JavaScript, Node.js, and SQLite. Organize tasks as cards in lists on your private boards.
+TaskFlow is a lightweight to-do app built with JavaScript, Node.js, and SQLite. Organize tasks as cards in lists on private boards that you can share with other TaskFlow users.
 
 ## Run locally
 
@@ -19,6 +19,12 @@ Press **Ctrl+C** in the terminal to stop the server.
 ## Manage boards
 
 Select **New board**, enter a name, and choose **Create board**. Select a board to open it, rename it, or delete it. Use **My boards** to return to the overview. Deleting a board is permanent.
+
+## Invite people
+
+Open a board you own and choose **Members**. Enter a registered TaskFlow email and select **Invite**. The invitation appears inside TaskFlow. No email is sent.
+
+The recipient can open **My boards** and choose **Accept** to join or **Decline** to dismiss the invitation. Pending invitations give no access. Members can work with lists and cards. Only the owner can invite people, rename the board, or delete it.
 
 ## Manage lists
 

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { createSharing } from './sharing.js';
 
 const derive = promisify(scrypt);
 const random = () => randomBytes(32).toString('hex');
@@ -11,6 +12,7 @@ const week = 7 * 86400;
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/sharing.js', ['sharing.js', 'text/javascript']],
   ['/drag.js', ['drag.js', 'text/javascript']],
   ['/details.js', ['details.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
@@ -77,10 +79,9 @@ export function makeServer(file) {
     db.exec('ALTER TABLE cards ADD COLUMN details TEXT');
   }
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
-  const listBoards = db.prepare('SELECT id, name FROM boards WHERE owner_id=? ORDER BY id DESC');
-  const findBoard = db.prepare('SELECT id, name FROM boards WHERE owner_id=? AND id=?');
-  const createBoard = db.prepare('INSERT INTO boards(owner_id,name) VALUES(?,?) RETURNING id,name');
-  const renameBoard = db.prepare('UPDATE boards SET name=? WHERE owner_id=? AND id=? RETURNING id,name');
+  const sharing = createSharing(db);
+  const createBoard = db.prepare("INSERT INTO boards(owner_id,name) VALUES(?,?) RETURNING id,name,'owner' AS role");
+  const renameBoard = db.prepare("UPDATE boards SET name=? WHERE owner_id=? AND id=? RETURNING id,name,'owner' AS role");
   const deleteBoard = db.prepare('DELETE FROM boards WHERE owner_id=? AND id=? RETURNING id');
   const boardLists = db.prepare('SELECT id, name FROM lists WHERE board_id=? ORDER BY id');
   const addList = db.prepare('INSERT INTO lists(board_id,name) VALUES(?,?) RETURNING id,name');
@@ -138,7 +139,8 @@ export function makeServer(file) {
       }
       const cardRoute = path.match(/^\/api\/boards\/([1-9]\d*)\/lists\/([1-9]\d*)\/cards(?:\/([1-9]\d*))?$/);
       const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*)(?:\/(lists)(?:\/([1-9]\d*))?)?)?$/);
-      if (cardRoute || boardRoute || (req.method === 'GET' && path === '/api/me')) {
+      const shareRoute = path.match(/^\/api\/(?:boards\/([1-9]\d*)\/(members|invitations)|invitations(?:\/([1-9]\d*))?)$/);
+      if (cardRoute || boardRoute || shareRoute || (req.method === 'GET' && path === '/api/me')) {
         let name, body;
         if (['POST','PATCH','PUT'].includes(req.method)) {
           body = await readBody(cardRoute ? 160000 : 4096);
@@ -148,10 +150,11 @@ export function makeServer(file) {
         const account = sessionUser.get(current, Date.now());
         if (path === '/api/me') return reply(200, {email: account?.email ?? null});
         if (!account) return error(401, 'Please log in again.');
-        const owner = account.id;
-        const boardId = (cardRoute || boardRoute)[1];
+        const boardId = (cardRoute || boardRoute || shareRoute)[1];
         const id = Number(boardId);
-        if (boardId && !Number.isSafeInteger(id)) return error(404, 'Board not found.');
+        const board = Number.isSafeInteger(id) && sharing.findBoard.get(account.id, id);
+        if (boardId && !board) return error(404, 'Board not found.');
+        if (shareRoute) return sharing.handle({method:req.method, route:shareRoute, board, account, body, reply, error});
         const limit = cardRoute ? 200 : 80;
         if (name !== undefined && (!name || name.length > limit || /[\x00-\x1f]/.test(name))) {
           const field = cardRoute ? 'card title' : boardRoute[2] ? 'list name' : 'board name';
@@ -159,7 +162,7 @@ export function makeServer(file) {
         }
         if (cardRoute) {
           const parent = Number(cardRoute[2]);
-          if (!Number.isSafeInteger(parent) || !findBoard.get(owner, id) || !findList.get(id, parent)) {
+          if (!Number.isSafeInteger(parent) || !findList.get(id, parent)) {
             return error(404, 'List not found.');
           }
           let details = null;
@@ -194,7 +197,6 @@ export function makeServer(file) {
         }
         const [, , lists, listId] = boardRoute;
         if (lists) {
-          if (!findBoard.get(owner, id)) return error(404, 'Board not found.');
           if (!listId) {
             if (req.method === 'GET') {
               const rows = boardLists.all(id);
@@ -213,18 +215,15 @@ export function makeServer(file) {
           return list ? reply(200, list) : error(404, 'List not found.');
         }
         if (!boardId) {
-          if (req.method === 'GET') return reply(200, listBoards.all(owner));
-          if (req.method === 'POST') return reply(201, createBoard.get(owner, name));
+          if (req.method === 'GET') return reply(200, sharing.listBoards.all(account.id));
+          if (req.method === 'POST') return reply(201, createBoard.get(account.id, name));
           return error(405, 'Method not allowed.');
         }
-        let board;
-        switch (req.method) {
-          case 'GET': board = findBoard.get(owner, id); break;
-          case 'PATCH': board = renameBoard.get(name, owner, id); break;
-          case 'DELETE': board = deleteBoard.get(owner, id); break;
-          default: return error(405, 'Method not allowed.');
-        }
-        return board ? reply(200, board) : error(404, 'Board not found.');
+        if (req.method === 'GET') return reply(200, board);
+        if (board.role !== 'owner') return error(403, 'Only the owner can manage this board.');
+        if (req.method === 'PATCH') return reply(200, renameBoard.get(name, account.id, id));
+        if (req.method === 'DELETE') return reply(200, deleteBoard.get(account.id, id));
+        return error(405, 'Method not allowed.');
       }
       if (req.method !== 'POST' || !['/api/signup','/api/login','/api/logout'].includes(path)) {
         return error(404, 'Not found.');
