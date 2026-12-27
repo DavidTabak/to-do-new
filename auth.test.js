@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeServer } from './server.js';
 
-test('email authentication and persistent sessions', async t => {
+async function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'taskflow-test-'));
   let server;
   async function start() {
@@ -22,15 +22,20 @@ test('email authentication and persistent sessions', async t => {
   });
   await start();
   const credentials = {email:'Alice@example.com', password:'sample password'};
-  async function call(action, expected, body, cookie = '', headers = {}) {
+  async function call(action, expected, body, cookie = '', headers = {}, method = body ? 'POST' : 'GET') {
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/' + action, {
-      method: body ? 'POST' : 'GET',
+      method,
       body: JSON.stringify(body),
       headers: {'Content-Type':'application/json', cookie, ...headers}
     });
-    assert.equal(response.status, expected);
+    assert.equal(response.status, expected, method + ' ' + action);
     return {data: await response.json(), sid: response.headers.get('set-cookie')?.split(';')[0]};
   }
+  return {call, credentials, start, stop};
+}
+
+test('email authentication and persistent sessions', async t => {
+  const {call, credentials, start, stop} = await setup(t);
   await call('signup', 403, credentials, '', {Origin:'https://example.com'});
   await call('signup', 400, {...credentials, email:'invalid'});
   await call('signup', 400, {...credentials, password:'short'});
@@ -46,4 +51,37 @@ test('email authentication and persistent sessions', async t => {
   const login = await call('login', 200, credentials);
   assert.notEqual(login.sid, sid);
   assert.equal((await call('me', 200, undefined, login.sid)).data.email, 'alice@example.com');
+});
+
+test('boards persist and only their owner can access or change them', async t => {
+  const {call, credentials, start, stop} = await setup(t);
+  const alice = (await call('signup', 201, credentials)).sid;
+  const bob = (await call('signup', 201, {...credentials, email:'bob@example.com'})).sid;
+  const list = async sid => (await call('boards', 200, undefined, sid)).data;
+  await call('boards', 401);
+  await call('boards', 401, {name:'Anonymous'});
+  for (const name of ['', '   ', 'a'.repeat(81), 42]) {
+    await call('boards', 400, {name}, alice);
+  }
+  const home = (await call('boards', 201, {name:' Home ', owner_id:2}, alice)).data;
+  const work = (await call('boards', 201, {name:'Work'}, alice)).data;
+  assert.equal(home.name, 'Home');
+  await stop();
+  await start();
+  assert.deepEqual(await list(alice), [work,home]);
+  assert.deepEqual(await list(bob), []);
+  const path = 'boards/' + home.id;
+  await call(path, 404, undefined, bob);
+  await call(path, 404, {name:'Changed'}, bob, {}, 'PATCH');
+  await call(path, 404, {}, bob, {}, 'DELETE');
+  assert.deepEqual((await call(path, 200, undefined, alice)).data, home);
+  await call(path, 403, {}, alice, {Origin:'https://example.com'}, 'DELETE');
+  await call(path, 400, {name:' '}, alice, {}, 'PATCH');
+  await call(path, 200, {name:'Personal'}, alice, {}, 'PATCH');
+  assert.equal((await list(alice))[1].name, 'Personal');
+  await call(path, 200, {}, alice, {}, 'DELETE');
+  await call(path, 404, undefined, alice);
+  assert.deepEqual(await list(alice), [work]);
+  await call('logout', 200, {}, alice);
+  await call('boards', 401, undefined, alice);
 });

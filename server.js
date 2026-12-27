@@ -20,6 +20,20 @@ export function makeServer(file) {
   db.exec('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash BLOB NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL)');
   const attempts = new Map();
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS boards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_id INTEGER NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80)
+    );
+    CREATE INDEX IF NOT EXISTS boards_owner ON boards(owner_id, id);
+  `);
+  const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
+  const listBoards = db.prepare('SELECT id, name FROM boards WHERE owner_id=? ORDER BY id DESC');
+  const findBoard = db.prepare('SELECT id, name FROM boards WHERE owner_id=? AND id=?');
+  const createBoard = db.prepare('INSERT INTO boards(owner_id,name) VALUES(?,?) RETURNING id,name');
+  const renameBoard = db.prepare('UPDATE boards SET name=? WHERE owner_id=? AND id=? RETURNING id,name');
+  const deleteBoard = db.prepare('DELETE FROM boards WHERE owner_id=? AND id=? RETURNING id');
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('Cache-Control', 'no-store');
@@ -39,16 +53,43 @@ export function makeServer(file) {
 
       const cookie = req.headers.cookie?.match(/(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/);
       const current = digest(cookie?.[1] ?? '');
-      if (req.method === 'GET' && path === '/api/me') {
-        const user = db.prepare('SELECT email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?').get(current, Date.now());
-        return reply(200, user ?? {email: null});
+      if (req.method !== 'GET' && (req.headers['content-type'] !== 'application/json' ||
+          (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host))) {
+        return error(403, 'Invalid request.');
+      }
+      const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*))?$/);
+      if (boardRoute || (req.method === 'GET' && path === '/api/me')) {
+        let name;
+        if (boardRoute && ['POST','PATCH'].includes(req.method)) {
+          const body = await readBody();
+          if (res.writableEnded) return;
+          name = typeof body?.name === 'string' ? body.name.trim() : '';
+        }
+        const account = sessionUser.get(current, Date.now());
+        if (!boardRoute) return reply(200, {email: account?.email ?? null});
+        if (!account) return error(401, 'Please log in again.');
+        const owner = account.id;
+        const id = Number(boardRoute[1]);
+        if (boardRoute[1] && !Number.isSafeInteger(id)) return error(404, 'Board not found.');
+        if (name !== undefined && (!name || name.length > 80 || /[\x00-\x1f]/.test(name))) {
+          return error(400, 'Enter a board name of 1 to 80 characters.');
+        }
+        if (!boardRoute[1]) {
+          if (req.method === 'GET') return reply(200, listBoards.all(owner));
+          if (req.method === 'POST') return reply(201, createBoard.get(owner, name));
+          return error(405, 'Method not allowed.');
+        }
+        let board;
+        switch (req.method) {
+          case 'GET': board = findBoard.get(owner, id); break;
+          case 'PATCH': board = renameBoard.get(name, owner, id); break;
+          case 'DELETE': board = deleteBoard.get(owner, id); break;
+          default: return error(405, 'Method not allowed.');
+        }
+        return board ? reply(200, board) : error(404, 'Board not found.');
       }
       if (req.method !== 'POST' || !['/api/signup','/api/login','/api/logout'].includes(path)) {
         return error(404, 'Not found.');
-      }
-      if (req.headers['content-type'] !== 'application/json' ||
-          (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
-        return error(403, 'Invalid request.');
       }
       function setSession(value, age) {
         res.setHeader('Set-Cookie', 'sid=' + value + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + age);
@@ -66,15 +107,18 @@ export function makeServer(file) {
       } else if (++limit.count > 15) {
         return error(429, 'Too many attempts. Try again in a minute.');
       }
-      let raw = '';
-      req.setEncoding('utf8');
-      for await (const chunk of req) {
-        raw += chunk;
-        if (raw.length > 4096) return error(413, 'Request too large.');
+      async function readBody() {
+        let raw = '';
+        req.setEncoding('utf8');
+        for await (const chunk of req) {
+          raw += chunk;
+          if (raw.length > 4096) return error(413, 'Request too large.');
+        }
+        try { return JSON.parse(raw); }
+        catch { return error(400, 'Invalid request.'); }
       }
-      let body;
-      try { body = JSON.parse(raw); }
-      catch { return error(400, 'Invalid request.'); }
+      const body = await readBody();
+      if (res.writableEnded) return;
       const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
       const password = body?.password;
       if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
