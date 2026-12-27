@@ -5,6 +5,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { createSharing } from './sharing.js';
 import { createLive } from './live.js';
+import { createNotifications } from './notifications.js';
 
 const derive = promisify(scrypt);
 const random = () => randomBytes(32).toString('hex');
@@ -18,6 +19,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/live.js', ['live.js', 'text/javascript']],
+  ['/notifications.js', ['notifications.js', 'text/javascript']],
   ['/sharing.js', ['sharing.js', 'text/javascript']],
   ['/drag.js', ['drag.js', 'text/javascript']],
   ['/details.js', ['details.js', 'text/javascript']],
@@ -100,6 +102,7 @@ export function makeServer(file) {
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
   const live = createLive(sessionToken, sessionUser);
   const sharing = createSharing(db, live, boardChanged);
+  const notifications = createNotifications(db, live);
   function boardChanged(boardId) {
     const recipients = sharing.roster.all(boardId).map(member => member.id);
     live.send(recipients, {type:'board', boardId});
@@ -137,15 +140,20 @@ export function makeServer(file) {
   const editCard = db.prepare('UPDATE cards SET name=?, details=COALESCE(?,details) WHERE list_id=? AND id=? RETURNING id');
   const clearAssignees = db.prepare('DELETE FROM card_assignees WHERE card_id=?');
   const assign = db.prepare('INSERT INTO card_assignees(card_id,user_id) VALUES(?,?)');
+  const assigned = db.prepare('SELECT user_id FROM card_assignees WHERE card_id=?');
 
-  function saveCard(parent, target, name, details, assigneeIds) {
+  function saveCard({parent, target, name, details, assignees, board, account}) {
     db.exec('BEGIN IMMEDIATE');
     try {
       const card = target ? editCard.get(name, details, parent, target) : addCard.get(parent, name, details, parent);
       if (!card) return null;
-      if (assigneeIds !== undefined) {
+      if (assignees !== undefined) {
+        const previous = new Set(assigned.all(card.id).map(row => row.user_id));
         clearAssignees.run(card.id);
-        for (const userId of assigneeIds) assign.run(card.id, userId);
+        for (const userId of assignees) {
+          assign.run(card.id, userId);
+          if (!previous.has(userId)) notifications.add('assigned', userId, account.id, board.id, {cardId:card.id});
+        }
       }
       const result = cardData(getCard.get(card.id));
       db.exec('COMMIT');
@@ -204,7 +212,8 @@ export function makeServer(file) {
       const cardRoute = path.match(/^\/api\/boards\/([1-9]\d*)\/lists\/([1-9]\d*)\/cards(?:\/([1-9]\d*)(\/comments)?)?$/);
       const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*)(?:\/(lists)(?:\/([1-9]\d*))?)?)?$/);
       const shareRoute = path.match(/^\/api\/(?:boards\/([1-9]\d*)\/(members|invitations)|invitations)(?:\/([1-9]\d*))?$/);
-      if (cardRoute || boardRoute || shareRoute || (req.method === 'GET' && path === '/api/me')) {
+      const feedRoute = path.match(/^\/api\/notifications(?:\/([1-9]\d*))?$/);
+      if (cardRoute || boardRoute || shareRoute || feedRoute || (req.method === 'GET' && path === '/api/me')) {
         let name, body;
         if (['POST','PATCH','PUT'].includes(req.method)) {
           body = await readBody(cardRoute ? 160000 : 4096);
@@ -214,11 +223,14 @@ export function makeServer(file) {
         const account = sessionUser.get(current, Date.now());
         if (path === '/api/me') return reply(200, {email: account?.email ?? null});
         if (!account) return error(401, 'Please log in again.');
+        if (feedRoute) {
+          return notifications.handle({method:req.method, userId:account.id, target:feedRoute[1], body, reply, error});
+        }
         const boardId = (cardRoute || boardRoute || shareRoute)[1];
         const id = Number(boardId);
         const board = Number.isSafeInteger(id) && sharing.findBoard.get(account.id, id);
         if (boardId && !board) return error(404, 'Board not found.');
-        if (shareRoute) return sharing.handle({method:req.method, route:shareRoute, board, account, body, reply, error});
+        if (shareRoute) return sharing.handle({method:req.method, route:shareRoute, board, account, body, reply, error, notifications});
         if (board?.role === 'viewer' && req.method !== 'GET') return error(403, 'Viewers have read-only access.');
         function saved(status, result) {
           boardChanged(boardId ? id : result.id);
@@ -244,6 +256,9 @@ export function makeServer(file) {
               return error(400, 'Enter a comment of 1 to 2,000 characters.');
             }
             const comment = addComment.get(card, account.id, text, Date.now());
+            for (const member of sharing.roster.all(id)) {
+              notifications.add('comment', member.id, account.id, id, {cardId:card});
+            }
             return saved(201, {...comment, author:account.email});
           }
           let details = null;
@@ -262,7 +277,7 @@ export function makeServer(file) {
             }
           }
           if (!cardRoute[3]) {
-            if (req.method === 'POST') return saved(201, saveCard(parent, null, name, details, assignees));
+            if (req.method === 'POST') return saved(201, saveCard({parent, name, details, assignees, board, account}));
             if (req.method === 'GET') return reply(200, listCards(parent));
             return error(405, 'Method not allowed.');
           }
@@ -278,7 +293,7 @@ export function makeServer(file) {
             return changed ? saved(200, changed) : error(409, 'Could not move card. Reopen the board and try again.');
           }
           let card;
-          if (req.method === 'PATCH') card = saveCard(parent, target, name, details, assignees);
+          if (req.method === 'PATCH') card = saveCard({parent, target, name, details, assignees, board, account});
           else if (req.method === 'DELETE') card = deleteCard.get(parent, target);
           else return error(405, 'Method not allowed.');
           if (!card) return error(404, 'Card not found.');

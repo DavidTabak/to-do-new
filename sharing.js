@@ -45,6 +45,7 @@ export function createSharing(db, live, boardChanged) {
   const changeRole = db.prepare('UPDATE board_members SET role=? WHERE board_id=? AND user_id=? RETURNING role');
   const remove = db.prepare('DELETE FROM board_members WHERE board_id=? AND user_id=? RETURNING user_id AS id');
   const validRole = role => role === 'editor' || role === 'viewer';
+  const boardOwner = db.prepare('SELECT owner_id FROM boards WHERE id=?');
 
   function respond(id, userId, accept) {
     db.exec('BEGIN IMMEDIATE');
@@ -59,7 +60,7 @@ export function createSharing(db, live, boardChanged) {
     }
   }
 
-  function handle({method, route, board, account, body, reply, error}) {
+  function handle({method, route, board, account, body, reply, error, notifications}) {
     const [, , resource, target] = route;
     if (!board) {
       if (!target && method === 'GET') return reply(200, inbox.all(account.id));
@@ -67,6 +68,9 @@ export function createSharing(db, live, boardChanged) {
       if (!['accept', 'decline'].includes(body?.action)) return error(400, 'Choose Accept or Decline.');
       const invitation = Number.isSafeInteger(Number(target)) && respond(Number(target), account.id, body.action === 'accept');
       if (!invitation) return error(404, 'Invitation no longer available.');
+      const owner = boardOwner.get(invitation.board_id).owner_id;
+      const kind = body.action === 'accept' ? 'accepted' : 'declined';
+      notifications.add(kind, owner, account.id, invitation.board_id);
       boardChanged(invitation.board_id);
       if (body.action === 'decline') live.send([account.id], {type:'home'});
       return reply(200, {id:Number(target)});
@@ -78,11 +82,13 @@ export function createSharing(db, live, boardChanged) {
       let result;
       if (method === 'PATCH') {
         if (!validRole(body?.role)) return error(400, 'Choose Editor or Viewer.');
+        if (findBoard.get(id, board.id)?.role === body.role) return reply(200, {role:body.role});
         result = changeRole.get(body.role, board.id, id);
       } else if (method === 'DELETE') result = remove.get(board.id, id);
       else return error(405, 'Method not allowed.');
       if (!result) return error(404, 'Member not found.');
       if (method === 'DELETE') live.send([id], {type:'removed', boardId:board.id});
+      else notifications.add(body.role, id, account.id, board.id);
       boardChanged(board.id);
       return reply(200, result);
     }
@@ -101,6 +107,7 @@ export function createSharing(db, live, boardChanged) {
     if (!validRole(role)) return error(400, 'Choose Editor or Viewer.');
     const invitation = invite.get(board.id, user.id, role);
     if (!invitation) return error(409, 'An invitation is already pending.');
+    notifications.add('invitation', user.id, account.id, board.id, {invitationId:invitation.id});
     live.send([user.id], {type:'home'});
     live.send([account.id], {type:'board', boardId:board.id});
     reply(201, invitation);

@@ -64,9 +64,15 @@ With a card focused, use **Alt + Up/Down** to reorder it or **Alt + Left/Right**
 
 Keep the board open in two browser sessions to see changes to lists, cards, comments and permissions without reloading. The status in the header shows when TaskFlow is reconnecting. After a disconnect, the browser reloads the latest board state. Use one TaskFlow server process for all connected users.
 
+## Notifications
+
+The header bell counts unread notifications. Select it to see the 50 most recent items, newest first. Select an item to mark it as read and open the invitation, board, or card. **Mark all as read** clears the count across your sessions.
+
+You'll receive notifications for board invitations, responses to your invitations, changes to your role, new card assignments, and comments by other board members. Responding to an invitation removes its notification. Losing board access removes the related notifications.
+
 ## Local data
 
-On first startup, TaskFlow creates `data/tidy.sqlite` to store accounts, sessions, boards, lists, and cards. Git ignores the `data/` folder. Sessions last up to seven days and end when you log out.
+On first startup, TaskFlow creates `data/tidy.sqlite` to store accounts, sessions, boards, lists, cards, memberships, invitations, assignments, comments, and notifications. Git ignores the `data/` folder. Sessions last up to seven days and end when you log out.
 
 ## Run the tests
 
