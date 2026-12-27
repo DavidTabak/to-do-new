@@ -97,6 +97,7 @@ async function run(task) {
 }
 
 enableDragging($('#lists'), (card, destination, before) => {
+  if (selected?.role === 'viewer') return;
   const source = card.closest('.column').dataset.id;
   const path = 'boards/' + selected.id + '/lists/' + source + '/cards/' + card.dataset.card;
   run(async () => {
@@ -124,12 +125,16 @@ function renderCards(column, listId, cards) {
     button.dataset.card = card.id;
     button.textContent = card.name;
     showSummary(button, card.details);
-    button.setAttribute('aria-describedby', 'move-help');
-    const grip = document.createElement('span');
-    grip.className = 'grip';
-    grip.setAttribute('aria-hidden', 'true');
-    button.append(grip);
-    button.onclick = () => edit('Edit', 'card', card, listId);
+    const view = selected.role === 'viewer';
+    if (view) button.classList.add('read-only');
+    else {
+      button.setAttribute('aria-describedby', 'move-help');
+      const grip = document.createElement('span');
+      grip.className = 'grip';
+      grip.setAttribute('aria-hidden', 'true');
+      button.append(grip);
+    }
+    button.onclick = () => edit(view ? 'View' : 'Edit', 'card', card, listId);
     container.append(button);
   }
 }
@@ -142,11 +147,13 @@ function renderLists(lists) {
     column.classList.add('color-' + ((index + 1) % 5));
     column.querySelector('h2').textContent = list.name;
     for (const button of column.querySelectorAll('.edit-list, .remove-list')) {
+      button.hidden = selected.role === 'viewer';
       const action = button.classList.contains('edit-list') ? 'Rename' : 'Delete';
       button.setAttribute('aria-label', action + ' list ' + list.name);
       button.onclick = () => edit(action, 'list', list);
     }
     const add = column.querySelector('.add-card');
+    add.hidden = selected.role === 'viewer';
     add.setAttribute('aria-label', 'Add card to ' + list.name);
     add.onclick = () => edit('Add', 'card', null, list.id);
     renderCards(column, list.id, list.cards);
@@ -160,7 +167,8 @@ function renderBoards(boards, board = null) {
   $('#invitations').hidden = Boolean(board) || !$('#inbox').childElementCount;
   $('#rename').hidden = $('#delete').hidden = board?.role !== 'owner';
   $('#members').onclick = () => run(() => sharing.open(board));
-  $('.privacy').textContent = board ? 'Visible to board members only' : 'Boards you own or have joined';
+  $('#add-list').hidden = board?.role === 'viewer';
+  $('.privacy').textContent = board ? 'Your role · ' + board.role : 'Boards you own or have joined';
   $('#lists').hidden = !board;
   if (!board) columns.replaceChildren();
   $('#back').hidden = $('#actions').hidden = !board;
@@ -208,6 +216,10 @@ function edit(action, type = 'board', item = selected, listId) {
   clearErrors();
   editing = {action, type, item, listId};
   const deleting = action === 'Delete';
+  const viewing = action === 'View';
+  itemName.readOnly = viewing;
+  $('#save').hidden = viewing;
+  $('#cancel').textContent = viewing ? 'Close' : 'Cancel';
   const title = action + ' ' + type;
   $('#dialog-title').textContent = title + (deleting ? '?' : '');
   const suffix = {board:' and all its lists and cards', list:' and all its cards', card:''}[type];
@@ -218,19 +230,21 @@ function edit(action, type = 'board', item = selected, listId) {
   itemName.maxLength = type === 'card' ? 200 : 80;
   itemName.value = item?.name ?? '';
   const showDetails = type === 'card' && !deleting;
-  $('#details').hidden = $('#details').disabled = !showDetails;
+  $('#details').hidden = !showDetails;
+  $('#details').disabled = !showDetails || viewing;
   if (showDetails) loadDetails(item?.details);
   $('#delete-card').hidden = action !== 'Edit';
   $('#save').textContent = ['Rename', 'Edit'].includes(action) ? 'Save changes' : title;
   $('#save').classList.toggle('danger', deleting);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
-  if (deleting) $('#cancel').focus();
+  if (deleting || viewing) $('#cancel').focus();
   else itemName.select();
 }
 
 $('#editor').onsubmit = event => {
   event.preventDefault();
+  if (editing.action === 'View') return;
   run(async () => {
     const {action, type, item, listId} = editing;
     const name = itemName.value.trim();

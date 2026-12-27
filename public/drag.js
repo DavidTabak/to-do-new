@@ -12,7 +12,7 @@ export function enableDragging(board, move) {
 
   board.addEventListener('keydown', event => {
     const card = event.target.closest('.card');
-    if (!card || !event.altKey || drag || !event.key.startsWith('Arrow')) return;
+    if (!card || card.matches('.read-only') || !event.altKey || drag || !event.key.startsWith('Arrow')) return;
     event.preventDefault();
     const column = card.closest('.column');
     const neighbor = card.nextElementSibling;
@@ -30,7 +30,7 @@ export function enableDragging(board, move) {
 
   board.addEventListener('pointerdown', event => {
     const card = event.target.closest('.card');
-    if (!card || card.disabled || drag || !event.isPrimary || event.button !== 0) return;
+    if (!card || card.matches('.read-only') || card.disabled || drag || !event.isPrimary || event.button !== 0) return;
     if (event.pointerType === 'touch' && !event.target.closest('.grip')) return;
     drag = {card, id:event.pointerId, startX:event.clientX, startY:event.clientY};
     card.setPointerCapture(event.pointerId);

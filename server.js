@@ -139,7 +139,7 @@ export function makeServer(file) {
       }
       const cardRoute = path.match(/^\/api\/boards\/([1-9]\d*)\/lists\/([1-9]\d*)\/cards(?:\/([1-9]\d*))?$/);
       const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*)(?:\/(lists)(?:\/([1-9]\d*))?)?)?$/);
-      const shareRoute = path.match(/^\/api\/(?:boards\/([1-9]\d*)\/(members|invitations)|invitations(?:\/([1-9]\d*))?)$/);
+      const shareRoute = path.match(/^\/api\/(?:boards\/([1-9]\d*)\/(members|invitations)|invitations)(?:\/([1-9]\d*))?$/);
       if (cardRoute || boardRoute || shareRoute || (req.method === 'GET' && path === '/api/me')) {
         let name, body;
         if (['POST','PATCH','PUT'].includes(req.method)) {
@@ -155,6 +155,7 @@ export function makeServer(file) {
         const board = Number.isSafeInteger(id) && sharing.findBoard.get(account.id, id);
         if (boardId && !board) return error(404, 'Board not found.');
         if (shareRoute) return sharing.handle({method:req.method, route:shareRoute, board, account, body, reply, error});
+        if (board?.role === 'viewer' && req.method !== 'GET') return error(403, 'Viewers have read-only access.');
         const limit = cardRoute ? 200 : 80;
         if (name !== undefined && (!name || name.length > limit || /[\x00-\x1f]/.test(name))) {
           const field = cardRoute ? 'card title' : boardRoute[2] ? 'list name' : 'board name';

@@ -129,9 +129,13 @@
       <label for="invite-email">Invite by email</label>
       <div class="invite-row">
         <input id="invite-email" type="email" placeholder="name@example.com" maxlength="254" required>
+        <select id="invite-role" aria-label="Invitation role">
+          <option value="editor">Editor</option>
+          <option value="viewer">Viewer</option>
+        </select>
         <button class="primary">Invite</button>
       </div>
-      <p>Invitations appear in TaskFlow for registered users.</p>
+      <p>Invite a registered user in TaskFlow. Editors can change lists and cards. Viewers can only read them.</p>
     </form>
     <p role="alert"></p>
     <p role="status" id="invite-status"></p>
