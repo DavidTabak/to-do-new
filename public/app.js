@@ -120,7 +120,7 @@ const dragging = enableDragging($('#lists'), (card, destination, before) => {
   run(async () => {
     const changed = await api(path, 'PUT', {
       listId: Number(destination.dataset.id),
-      beforeId: before ? Number(before.dataset.card) : null
+      beforeId: Number(before?.dataset.card ?? null)
     });
     for (const list of changed) {
       const column = columns.querySelector('[data-id="' + list.id + '"]');
