@@ -13,6 +13,7 @@
       <rect width="36" height="36" rx="10" fill="#6246ed"/>
       <path d="M9 18l6 6 12-13" fill="none" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>TaskFlow
+      <small id="live-status" role="status"></small>
       <div id="account" hidden><span></span><button id="logout">Log out</button></div>
     </header>
     <section id="auth">
@@ -86,6 +87,7 @@
     <form id="editor">
       <h2 id="dialog-title"></h2>
       <p id="warning"></p>
+      <p id="remote-change" role="status"></p>
       <div id="name-field">
         <label for="item-name">Board name</label>
         <input id="item-name" required maxlength="80" autocomplete="off">

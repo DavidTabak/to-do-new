@@ -3,16 +3,19 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import WebSocket from 'ws';
 import { makeServer } from './server.js';
 
 export async function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'taskflow-test-'));
   let server;
+  const clients = [];
   async function start() {
     server = makeServer(join(dir, 'test.sqlite')).listen(0, '127.0.0.1');
     await once(server, 'listening');
   }
   function stop() {
+    for (const client of clients) client.terminate();
     return new Promise(resolve => server.close(resolve));
   }
   t.after(async () => {
@@ -48,5 +51,14 @@ export async function setup(t) {
     const {members} = await request(owner, path + '/members');
     return {owner, editor, viewer, path, members, lists, from, to, cards:lists + '/' + from + '/cards'};
   }
-  return {call, credentials, start, stop, signup, request, sharedBoard};
+  async function connect(cookie, origin) {
+    const host = '127.0.0.1:' + server.address().port;
+    const client = new WebSocket('ws://' + host + '/live', {
+      headers:{cookie}, origin:origin ?? 'http://' + host
+    });
+    clients.push(client);
+    await once(client, 'open');
+    return client;
+  }
+  return {call, credentials, start, stop, signup, request, sharedBoard, connect};
 }

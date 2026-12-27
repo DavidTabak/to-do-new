@@ -1,5 +1,5 @@
 // The owner stays on the board record. Pending invitations never grant access.
-export function createSharing(db) {
+export function createSharing(db, live, boardChanged) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS board_members (
       board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
@@ -65,9 +65,10 @@ export function createSharing(db) {
       if (!target && method === 'GET') return reply(200, inbox.all(account.id));
       if (!target || method !== 'POST') return error(405, 'Method not allowed.');
       if (!['accept', 'decline'].includes(body?.action)) return error(400, 'Choose Accept or Decline.');
-      if (!Number.isSafeInteger(Number(target)) || !respond(Number(target), account.id, body.action === 'accept')) {
-        return error(404, 'Invitation no longer available.');
-      }
+      const invitation = Number.isSafeInteger(Number(target)) && respond(Number(target), account.id, body.action === 'accept');
+      if (!invitation) return error(404, 'Invitation no longer available.');
+      boardChanged(invitation.board_id);
+      if (body.action === 'decline') live.send([account.id], {type:'home'});
       return reply(200, {id:Number(target)});
     }
     if (resource === 'members' && target) {
@@ -80,7 +81,10 @@ export function createSharing(db) {
         result = changeRole.get(body.role, board.id, id);
       } else if (method === 'DELETE') result = remove.get(board.id, id);
       else return error(405, 'Method not allowed.');
-      return result ? reply(200, result) : error(404, 'Member not found.');
+      if (!result) return error(404, 'Member not found.');
+      if (method === 'DELETE') live.send([id], {type:'removed', boardId:board.id});
+      boardChanged(board.id);
+      return reply(200, result);
     }
     if (resource === 'members' && method === 'GET') {
       const members = roster.all(board.id);
@@ -97,6 +101,8 @@ export function createSharing(db) {
     if (!validRole(role)) return error(400, 'Choose Editor or Viewer.');
     const invitation = invite.get(board.id, user.id, role);
     if (!invitation) return error(409, 'An invitation is already pending.');
+    live.send([user.id], {type:'home'});
+    live.send([account.id], {type:'board', boardId:board.id});
     reply(201, invitation);
   }
 

@@ -4,14 +4,20 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { createSharing } from './sharing.js';
+import { createLive } from './live.js';
 
 const derive = promisify(scrypt);
 const random = () => randomBytes(32).toString('hex');
 const digest = token => createHash('sha256').update(token).digest('hex');
+function sessionToken(req) {
+  const cookie = req.headers.cookie?.match(/(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/);
+  return digest(cookie?.[1] ?? '');
+}
 const week = 7 * 86400;
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/live.js', ['live.js', 'text/javascript']],
   ['/sharing.js', ['sharing.js', 'text/javascript']],
   ['/drag.js', ['drag.js', 'text/javascript']],
   ['/details.js', ['details.js', 'text/javascript']],
@@ -92,7 +98,12 @@ export function makeServer(file) {
     db.exec('ALTER TABLE cards ADD COLUMN details TEXT');
   }
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
-  const sharing = createSharing(db);
+  const live = createLive(sessionToken, sessionUser);
+  const sharing = createSharing(db, live, boardChanged);
+  function boardChanged(boardId) {
+    const recipients = sharing.roster.all(boardId).map(member => member.id);
+    live.send(recipients, {type:'board', boardId});
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS card_assignees (
       card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -185,8 +196,7 @@ export function makeServer(file) {
         return res.end(readFileSync(new URL('./public/' + name, import.meta.url)));
       }
 
-      const cookie = req.headers.cookie?.match(/(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/);
-      const current = digest(cookie?.[1] ?? '');
+      const current = sessionToken(req);
       if (req.method !== 'GET' && (req.headers['content-type'] !== 'application/json' ||
           (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host))) {
         return error(403, 'Invalid request.');
@@ -210,6 +220,10 @@ export function makeServer(file) {
         if (boardId && !board) return error(404, 'Board not found.');
         if (shareRoute) return sharing.handle({method:req.method, route:shareRoute, board, account, body, reply, error});
         if (board?.role === 'viewer' && req.method !== 'GET') return error(403, 'Viewers have read-only access.');
+        function saved(status, result) {
+          boardChanged(boardId ? id : result.id);
+          reply(status, result);
+        }
         const limit = cardRoute ? 200 : 80;
         if (name !== undefined && (!name || name.length > limit || /[\x00-\x1f]/.test(name))) {
           const field = cardRoute ? 'card title' : boardRoute[2] ? 'list name' : 'board name';
@@ -230,7 +244,7 @@ export function makeServer(file) {
               return error(400, 'Enter a comment of 1 to 2,000 characters.');
             }
             const comment = addComment.get(card, account.id, text, Date.now());
-            return reply(201, {...comment, author:account.email});
+            return saved(201, {...comment, author:account.email});
           }
           let details = null;
           if (name !== undefined && body.details !== undefined) {
@@ -248,7 +262,7 @@ export function makeServer(file) {
             }
           }
           if (!cardRoute[3]) {
-            if (req.method === 'POST') return reply(201, saveCard(parent, null, name, details, assignees));
+            if (req.method === 'POST') return saved(201, saveCard(parent, null, name, details, assignees));
             if (req.method === 'GET') return reply(200, listCards(parent));
             return error(405, 'Method not allowed.');
           }
@@ -261,14 +275,14 @@ export function makeServer(file) {
               return error(400, 'Invalid card position.');
             }
             const changed = moveCard(id, parent, target, listId, beforeId);
-            return changed ? reply(200, changed) : error(409, 'Could not move card. Reopen the board and try again.');
+            return changed ? saved(200, changed) : error(409, 'Could not move card. Reopen the board and try again.');
           }
           let card;
           if (req.method === 'PATCH') card = saveCard(parent, target, name, details, assignees);
           else if (req.method === 'DELETE') card = deleteCard.get(parent, target);
           else return error(405, 'Method not allowed.');
           if (!card) return error(404, 'Card not found.');
-          return reply(200, card);
+          return saved(200, card);
         }
         const [, , lists, listId] = boardRoute;
         if (lists) {
@@ -278,7 +292,7 @@ export function makeServer(file) {
               for (const row of rows) row.cards = listCards(row.id);
               return reply(200, rows);
             }
-            if (req.method === 'POST') return reply(201, addList.get(id, name));
+            if (req.method === 'POST') return saved(201, addList.get(id, name));
             return error(405, 'Method not allowed.');
           }
           const target = Number(listId);
@@ -287,17 +301,24 @@ export function makeServer(file) {
           if (req.method === 'PATCH') list = renameList.get(name, id, target);
           else if (req.method === 'DELETE') list = deleteList.get(id, target);
           else return error(405, 'Method not allowed.');
-          return list ? reply(200, list) : error(404, 'List not found.');
+          return list ? saved(200, list) : error(404, 'List not found.');
         }
         if (!boardId) {
           if (req.method === 'GET') return reply(200, sharing.listBoards.all(account.id));
-          if (req.method === 'POST') return reply(201, createBoard.get(account.id, name));
+          if (req.method === 'POST') return saved(201, createBoard.get(account.id, name));
           return error(405, 'Method not allowed.');
         }
         if (req.method === 'GET') return reply(200, board);
         if (board.role !== 'owner') return error(403, 'Only the owner can manage this board.');
-        if (req.method === 'PATCH') return reply(200, renameBoard.get(name, account.id, id));
-        if (req.method === 'DELETE') return reply(200, deleteBoard.get(account.id, id));
+        if (req.method === 'PATCH') return saved(200, renameBoard.get(name, account.id, id));
+        if (req.method === 'DELETE') {
+          const recipients = sharing.roster.all(id).map(member => member.id);
+          const invited = db.prepare('SELECT user_id FROM invitations WHERE board_id=?').all(id);
+          const removed = deleteBoard.get(account.id, id);
+          live.send(recipients, {type:'removed', boardId:id});
+          live.send(invited.map(row => row.user_id), {type:'home'});
+          return reply(200, removed);
+        }
         return error(405, 'Method not allowed.');
       }
       if (req.method !== 'POST' || !['/api/signup','/api/login','/api/logout'].includes(path)) {
@@ -308,6 +329,7 @@ export function makeServer(file) {
       }
       if (path === '/api/logout') {
         db.prepare('DELETE FROM sessions WHERE token=?').run(current);
+        live.signOut(current);
         setSession('', 0);
         return reply(200, {email: null});
       }
@@ -353,6 +375,7 @@ export function makeServer(file) {
       }
       const token = random();
       db.prepare('DELETE FROM sessions WHERE expires<=? OR token=?').run(Date.now(), current);
+      live.signOut(current);
       db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token), id, Date.now() + week * 1000);
       setSession(token, week);
       reply(signup ? 201 : 200, {email});
@@ -361,6 +384,7 @@ export function makeServer(file) {
       error(500, 'Something went wrong. Please try again.');
     }
   });
+  live.attach(server);
   server.on('close', () => db.close());
   return server;
 }
