@@ -1,5 +1,6 @@
 import { enableDragging } from './drag.js';
 import { setupSharing } from './sharing.js';
+import { renderComments, showCommentCount } from './comments.js';
 import { loadDetails, readDetails, showSummary, loadAssignees, readAssignees } from './details.js';
 
 const $ = selector => document.querySelector(selector);
@@ -118,9 +119,23 @@ enableDragging($('#lists'), (card, destination, before) => {
 
 function openCard(action, card, listId) {
   run(async () => {
-    const {members} = await api('boards/' + selected.id + '/members');
+    const path = 'boards/' + selected.id;
+    const thread = card && path + '/lists/' + listId + '/cards/' + card.id + '/comments';
+    const [{members}, comments] = await Promise.all([api(path + '/members'), thread ? api(thread) : []]);
     loadAssignees(members, card?.assignees);
     edit(action, 'card', card, listId);
+    if (!thread) return;
+    renderComments(comments);
+    $('#post-comment').onclick = () => run(async () => {
+      const box = $('#comment');
+      const text = box.value;
+      await api(thread, 'POST', {text});
+      if (text === box.value) box.value = '';
+      const updated = await api(thread);
+      renderComments(updated);
+      showCommentCount(columns.querySelector('[data-card="' + card.id + '"]'), updated.length);
+      return box;
+    });
   });
 }
 
@@ -133,6 +148,7 @@ function renderCards(column, listId, cards) {
     button.dataset.card = card.id;
     button.textContent = card.name;
     showSummary(button, card);
+    showCommentCount(button, card.commentCount);
     const view = selected.role === 'viewer';
     if (view) button.classList.add('read-only');
     else {
@@ -240,6 +256,8 @@ function edit(action, type = 'board', item = selected, listId) {
   const showDetails = type === 'card' && !deleting;
   $('#details').hidden = !showDetails;
   $('#details').disabled = !showDetails || viewing;
+  $('#comments').hidden = !showDetails || !item;
+  $('#composer').hidden = viewing;
   if (showDetails) loadDetails(item?.details);
   $('#delete-card').hidden = action !== 'Edit';
   $('#save').textContent = ['Rename', 'Edit'].includes(action) ? 'Save changes' : title;
@@ -255,6 +273,9 @@ $('#editor').onsubmit = event => {
   if (editing.action === 'View') return;
   run(async () => {
     const {action, type, item, listId} = editing;
+    if (action === 'Edit' && $('#comment').value.trim()) {
+      throw new Error('Post or clear your comment before saving the card.');
+    }
     const name = itemName.value.trim();
     let base = 'boards';
     if (type !== 'board') base += '/' + selected.id + '/lists';
@@ -287,6 +308,9 @@ dialog.onclose = () => {
   editing = null;
   loadDetails();
   loadAssignees([]);
+  $('#thread').replaceChildren();
+  $('#comment').value = '';
+  $('#post-comment').onclick = null;
 };
 dialog.oncancel = event => { if (busy) event.preventDefault(); };
 $('#cancel').onclick = () => dialog.close();

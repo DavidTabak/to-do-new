@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setup } from './testSupport.js';
+
+test('comments are scoped to the card, attributed to the session, and ordered across moves', async t => {
+  const {signup, request, sharedBoard, stop, start} = await setup(t);
+  const {owner, editor, viewer, lists, cards, to} = await sharedBoard();
+  const outsider = await signup('other@example.com');
+  const card = await request(owner, cards, {name:'Buy milk'});
+  const path = cards + '/' + card.id;
+  const url = path + '/comments';
+  const moved = lists + '/' + to + '/cards/' + card.id;
+  for (const text of [' ', 4, 'a'.repeat(2001), null]) await request(editor, url, {text}, 400);
+  const post = {text:'  First line\n<b>Next</b> ', author:'fake@example.com', createdAt:1};
+  await request(viewer, url, post, 403);
+  await request(outsider, url, post, 404);
+  await request(outsider, url, undefined, 404);
+  await request(owner, moved + '/comments', post, 404);
+  assert.deepEqual(await request(editor, url), []);
+  const first = await request(editor, url, post);
+  assert.equal(first.author, 'editor@example.com');
+  assert.equal(first.text, post.text.trim());
+  assert.ok(first.createdAt > 1);
+  const second = await request(owner, url, {text:'Second'});
+  assert.deepEqual(await request(viewer, url), [first, second]);
+  assert.equal((await request(owner, cards))[0].commentCount, 2);
+  await request(owner, path, {listId:to, beforeId:null}, 200, 'PUT');
+  await stop();
+  await start();
+  await request(owner, url, undefined, 404);
+  assert.deepEqual(await request(editor, moved + '/comments'), [first, second]);
+  await request(editor, moved, {}, 200, 'DELETE');
+  await request(owner, moved + '/comments', undefined, 404);
+});

@@ -15,6 +15,7 @@ const assets = new Map([
   ['/sharing.js', ['sharing.js', 'text/javascript']],
   ['/drag.js', ['drag.js', 'text/javascript']],
   ['/details.js', ['details.js', 'text/javascript']],
+  ['/comments.js', ['comments.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/tasks.svg', ['tasks.svg', 'image/svg+xml']]
 ]);
@@ -37,10 +38,11 @@ function detailError(details) {
   }
 }
 
-function cardData({id, name, details, assignees}) {
+function cardData({id, name, details, assignees, commentCount}) {
   const card = {id, name};
   if (details) card.details = JSON.parse(details);
   if (assignees !== '[]') card.assignees = JSON.parse(assignees);
+  if (commentCount) card.commentCount = commentCount;
   return card;
 }
 
@@ -70,6 +72,14 @@ export function makeServer(file) {
       name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 200)
     );
     CREATE INDEX IF NOT EXISTS cards_list ON cards(list_id, id);
+    CREATE TABLE IF NOT EXISTS comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      author_id INTEGER NOT NULL REFERENCES users(id),
+      text TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS comments_card ON comments(card_id, id);
   `);
   // Existing installations displayed cards by creation ID.
   if (!db.prepare('PRAGMA table_info(cards)').all().some(col => col.name === 'position')) {
@@ -104,6 +114,7 @@ export function makeServer(file) {
   const deleteList = db.prepare('DELETE FROM lists WHERE board_id=? AND id=? RETURNING id');
   const findList = db.prepare('SELECT id FROM lists WHERE board_id=? AND id=?');
   const cardSelect = `SELECT id, name, details,
+    (SELECT count(*) FROM comments WHERE card_id=cards.id) AS commentCount,
     (SELECT json_group_array(json_object('id',u.id,'email',u.email) ORDER BY u.email)
      FROM card_assignees a JOIN users u ON u.id=a.user_id WHERE a.card_id=cards.id) AS assignees
     FROM cards`;
@@ -133,6 +144,10 @@ export function makeServer(file) {
     }
   }
   const locateCard = db.prepare('SELECT id FROM cards WHERE list_id=? AND id=?');
+  const comments = db.prepare(`SELECT c.id, u.email AS author, c.text, c.created_at AS createdAt
+    FROM comments c JOIN users u ON u.id=c.author_id WHERE card_id=? ORDER BY c.id`);
+  const addComment = db.prepare(`INSERT INTO comments(card_id,author_id,text,created_at)
+    VALUES(?,?,?,?) RETURNING id,text,created_at AS createdAt`);
   const placeCard = db.prepare('UPDATE cards SET list_id=?, position=? WHERE id=?');
 
   function moveCard(board, source, card, destination, before) {
@@ -176,7 +191,7 @@ export function makeServer(file) {
           (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host))) {
         return error(403, 'Invalid request.');
       }
-      const cardRoute = path.match(/^\/api\/boards\/([1-9]\d*)\/lists\/([1-9]\d*)\/cards(?:\/([1-9]\d*))?$/);
+      const cardRoute = path.match(/^\/api\/boards\/([1-9]\d*)\/lists\/([1-9]\d*)\/cards(?:\/([1-9]\d*)(\/comments)?)?$/);
       const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*)(?:\/(lists)(?:\/([1-9]\d*))?)?)?$/);
       const shareRoute = path.match(/^\/api\/(?:boards\/([1-9]\d*)\/(members|invitations)|invitations)(?:\/([1-9]\d*))?$/);
       if (cardRoute || boardRoute || shareRoute || (req.method === 'GET' && path === '/api/me')) {
@@ -184,7 +199,7 @@ export function makeServer(file) {
         if (['POST','PATCH','PUT'].includes(req.method)) {
           body = await readBody(cardRoute ? 160000 : 4096);
           if (res.writableEnded) return;
-          if (req.method !== 'PUT') name = typeof body?.name === 'string' ? body.name.trim() : '';
+          if (req.method !== 'PUT' && !cardRoute?.[4]) name = typeof body?.name === 'string' ? body.name.trim() : '';
         }
         const account = sessionUser.get(current, Date.now());
         if (path === '/api/me') return reply(200, {email: account?.email ?? null});
@@ -204,6 +219,18 @@ export function makeServer(file) {
           const parent = Number(cardRoute[2]);
           if (!Number.isSafeInteger(parent) || !findList.get(id, parent)) {
             return error(404, 'List not found.');
+          }
+          if (cardRoute[4]) {
+            const card = Number(cardRoute[3]);
+            if (!Number.isSafeInteger(card) || !locateCard.get(parent, card)) return error(404, 'Card not found.');
+            if (req.method === 'GET') return reply(200, comments.all(card));
+            if (req.method !== 'POST') return error(405, 'Method not allowed.');
+            const text = typeof body?.text === 'string' ? body.text.trim() : '';
+            if (!text || text.length > 2000 || text.includes('\0')) {
+              return error(400, 'Enter a comment of 1 to 2,000 characters.');
+            }
+            const comment = addComment.get(card, account.id, text, Date.now());
+            return reply(201, {...comment, author:account.email});
           }
           let details = null;
           if (name !== undefined && body.details !== undefined) {
