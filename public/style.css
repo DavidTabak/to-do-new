@@ -45,6 +45,17 @@ img { width:94%; max-width:720px }
 .signed-in .primary { margin:0; width:auto; padding:12px 20px }
 #back { margin-bottom:24px; font-size:15px }
 #boards { display:grid; gap:22px; grid-template-columns:repeat(auto-fill,minmax(min(100%,285px),1fr)) }
+#lists { display:flex; align-items:flex-start; overflow-x:auto; padding:4px 4px 24px; margin:0 -4px }
+#columns { display:contents }
+.column, #add-list { flex:0 0 min(280px,85vw); border-radius:14px; min-height:66px }
+.column { display:flex; align-items:center; padding:14px 12px 14px 18px; margin-right:16px; background:white; border:1px solid #e3e1ef; box-shadow:0 3px 8px #34296106 }
+.column::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--cover); flex:none; margin-right:10px }
+.column h2 { font-size:17px; letter-spacing:-.3px; overflow-wrap:anywhere; flex:1; margin-right:6px }
+.column button { display:grid; place-items:center; width:34px; height:36px; color:#68677a; border-radius:8px }
+.column svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.edit-list:hover, #add-list:hover { background:#ebe7ff; color:#5034d6 }
+.remove-list:hover { background:#ffedf1; color:#b02c44 }
+#add-list { border:1px dashed #b6aaf6; background:#f3f1ff }
 .tile { background:white; color:inherit; border:1px solid #e3e1ef; border-radius:16px; overflow:hidden; text-align:left; align-self:start; font-size:18px; padding:0 22px 22px; overflow-wrap:anywhere; box-shadow:0 3px 8px #34296106 }
 .tile:hover { border-color:#a592ff; box-shadow:0 6px 18px #34296112 }
 .tile::before { content:""; display:block; margin:0 -22px 18px; height:104px; background:radial-gradient(circle at 78% 110%, #ffffff40 0 30%,transparent 30.4%),radial-gradient(circle at 99% 6%, #ffffff45 0 22%, transparent 22.4%),linear-gradient(115deg,var(--cover),#ffffff44),var(--cover) }

@@ -27,6 +27,12 @@ export function makeServer(file) {
       name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80)
     );
     CREATE INDEX IF NOT EXISTS boards_owner ON boards(owner_id, id);
+    CREATE TABLE IF NOT EXISTS lists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+      name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80)
+    );
+    CREATE INDEX IF NOT EXISTS lists_board ON lists(board_id, id);
   `);
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
   const listBoards = db.prepare('SELECT id, name FROM boards WHERE owner_id=? ORDER BY id DESC');
@@ -34,6 +40,10 @@ export function makeServer(file) {
   const createBoard = db.prepare('INSERT INTO boards(owner_id,name) VALUES(?,?) RETURNING id,name');
   const renameBoard = db.prepare('UPDATE boards SET name=? WHERE owner_id=? AND id=? RETURNING id,name');
   const deleteBoard = db.prepare('DELETE FROM boards WHERE owner_id=? AND id=? RETURNING id');
+  const boardLists = db.prepare('SELECT id, name FROM lists WHERE board_id=? ORDER BY id');
+  const addList = db.prepare('INSERT INTO lists(board_id,name) VALUES(?,?) RETURNING id,name');
+  const renameList = db.prepare('UPDATE lists SET name=? WHERE board_id=? AND id=? RETURNING id,name');
+  const deleteList = db.prepare('DELETE FROM lists WHERE board_id=? AND id=? RETURNING id');
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('Cache-Control', 'no-store');
@@ -57,7 +67,7 @@ export function makeServer(file) {
           (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host))) {
         return error(403, 'Invalid request.');
       }
-      const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*))?$/);
+      const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*)(?:\/(lists)(?:\/([1-9]\d*))?)?)?$/);
       if (boardRoute || (req.method === 'GET' && path === '/api/me')) {
         let name;
         if (boardRoute && ['POST','PATCH'].includes(req.method)) {
@@ -69,12 +79,28 @@ export function makeServer(file) {
         if (!boardRoute) return reply(200, {email: account?.email ?? null});
         if (!account) return error(401, 'Please log in again.');
         const owner = account.id;
-        const id = Number(boardRoute[1]);
-        if (boardRoute[1] && !Number.isSafeInteger(id)) return error(404, 'Board not found.');
+        const [, boardId, lists, listId] = boardRoute;
+        const id = Number(boardId);
+        if (boardId && !Number.isSafeInteger(id)) return error(404, 'Board not found.');
         if (name !== undefined && (!name || name.length > 80 || /[\x00-\x1f]/.test(name))) {
-          return error(400, 'Enter a board name of 1 to 80 characters.');
+          return error(400, 'Enter a ' + (lists ? 'list' : 'board') + ' name of 1 to 80 characters.');
         }
-        if (!boardRoute[1]) {
+        if (lists) {
+          if (!findBoard.get(owner, id)) return error(404, 'Board not found.');
+          if (!listId) {
+            if (req.method === 'GET') return reply(200, boardLists.all(id));
+            if (req.method === 'POST') return reply(201, addList.get(id, name));
+            return error(405, 'Method not allowed.');
+          }
+          const target = Number(listId);
+          if (!Number.isSafeInteger(target)) return error(404, 'List not found.');
+          let list;
+          if (req.method === 'PATCH') list = renameList.get(name, id, target);
+          else if (req.method === 'DELETE') list = deleteList.get(id, target);
+          else return error(405, 'Method not allowed.');
+          return list ? reply(200, list) : error(404, 'List not found.');
+        }
+        if (!boardId) {
           if (req.method === 'GET') return reply(200, listBoards.all(owner));
           if (req.method === 'POST') return reply(201, createBoard.get(owner, name));
           return error(405, 'Method not allowed.');

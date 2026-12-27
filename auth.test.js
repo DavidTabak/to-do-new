@@ -85,3 +85,39 @@ test('boards persist and only their owner can access or change them', async t =>
   await call('logout', 200, {}, alice);
   await call('boards', 401, undefined, alice);
 });
+
+test('lists stay ordered, private, and scoped to their board', async t => {
+  const {call, credentials, start, stop} = await setup(t);
+  const alice = (await call('signup', 201, credentials)).sid;
+  const bob = (await call('signup', 201, {...credentials, email:'bob@example.com'})).sid;
+  const board = async (name, sid) => 'boards/' + (await call('boards', 201, {name}, sid)).data.id;
+  const home = await board('Home', alice);
+  const path = home + '/lists';
+  const other = await board('Work', alice) + '/lists';
+  const bobs = await board('School', bob) + '/lists';
+  const read = async () => (await call(path, 200, undefined, alice)).data;
+  assert.deepEqual(await read(), []);
+  await call(path, 401);
+  await call(path, 404, undefined, bob);
+  await call(path, 404, {name:'Test'}, bob);
+  for (const name of [' ', 'a'.repeat(81), null]) await call(path, 400, {name}, alice);
+  const first = (await call(path, 201, {name:' To do '}, alice)).data;
+  const last = (await call(path, 201, {name:'Done'}, alice)).data;
+  assert.equal(first.name, 'To do');
+  const item = path + '/' + first.id;
+  for (const [base, sid] of [[path,bob],[other,alice],[bobs,bob]]) {
+    await call(base + '/' + first.id, 404, {name:'Changed'}, sid, {}, 'PATCH');
+    await call(base + '/' + first.id, 404, {}, sid, {}, 'DELETE');
+  }
+  await call(item, 400, {name:''}, alice, {}, 'PATCH');
+  assert.deepEqual(await read(), [first,last]);
+  await call(item, 200, {name:'Next'}, alice, {}, 'PATCH');
+  await stop();
+  await start();
+  assert.deepEqual(await read(), [{...first, name:'Next'},last]);
+  await call(item, 200, {}, alice, {}, 'DELETE');
+  assert.deepEqual(await read(), [last]);
+  await call(home, 200, {}, alice, {}, 'DELETE');
+  await call(path, 404, undefined, alice);
+  assert.deepEqual((await call(other, 200, undefined, alice)).data, []);
+});

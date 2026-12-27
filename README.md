@@ -1,6 +1,6 @@
 # TaskFlow
 
-TaskFlow is a lightweight to-do app built with JavaScript, Node.js, and SQLite. Each account has its own private boards. Lists and cards are planned.
+TaskFlow is a lightweight to-do app built with JavaScript, Node.js, and SQLite. Each account has private boards with its own lists.
 
 ## Run locally
 
@@ -20,9 +20,13 @@ Press **Ctrl+C** in the terminal to stop the server.
 
 Select **New board**, enter a name, and choose **Create board**. Select a board to open it, rename it, or delete it. Use **My boards** to return to the overview. Deleting a board is permanent.
 
+## Manage lists
+
+Open a board and choose **Add list**. Give the list a name, then select **Add list** to save it. New lists appear on the right. Use the pencil to rename a list or the trash icon to delete it. Deleting a board removes all its lists.
+
 ## Local data
 
-On first startup, TaskFlow creates `data/tidy.sqlite` to store accounts, sessions, and boards. Git ignores the `data/` folder. Sessions last up to seven days and end when you log out.
+On first startup, TaskFlow creates `data/tidy.sqlite` to store accounts, sessions, boards, and lists. Git ignores the `data/` folder. Sessions last up to seven days and end when you log out.
 
 ## Run the tests
 
@@ -30,4 +34,4 @@ On first startup, TaskFlow creates `data/tidy.sqlite` to store accounts, session
 npm test
 ```
 
-The authentication and board tests use temporary SQLite databases and leave your local data unchanged.
+The tests use temporary SQLite databases and leave your local data unchanged.

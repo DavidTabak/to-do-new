@@ -51,6 +51,21 @@
       </div>
       <p role="alert"></p>
       <div id="boards"></div>
+      <div id="lists" hidden>
+        <div id="columns"></div>
+        <button id="add-list">+ Add list</button>
+      </div>
+      <template id="column">
+        <article class="column">
+          <h2></h2>
+          <button class="edit-list" title="Rename list">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1Z M14 6l4 4"/></svg>
+          </button>
+          <button class="remove-list" title="Delete list">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+          </button>
+        </article>
+      </template>
       <div id="empty" hidden>
         <img src="/tasks.svg" alt="">
         <h2></h2>
@@ -63,8 +78,8 @@
       <h2 id="dialog-title"></h2>
       <p id="warning"></p>
       <div id="name-field">
-        <label for="board-name">Board name</label>
-        <input id="board-name" required maxlength="80" autocomplete="off" placeholder="e.g. Weekend plans">
+        <label for="item-name">Board name</label>
+        <input id="item-name" required maxlength="80" autocomplete="off">
       </div>
       <p role="alert"></p>
       <footer>
