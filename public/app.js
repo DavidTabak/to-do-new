@@ -1,4 +1,5 @@
 import { enableDragging } from './drag.js';
+import { setupSharing } from './sharing.js';
 import { loadDetails, readDetails, showSummary } from './details.js';
 
 const $ = selector => document.querySelector(selector);
@@ -12,11 +13,13 @@ let signup = false;
 let selected = null;
 let editing;
 let busy = false;
+const sharing = setupSharing(api, run, listBoards);
 
 function renderAccount(email) {
   $('#move-status').textContent = '';
   const signedIn = Boolean(email);
   dialog.close();
+  sharing.reset();
   itemName.value = '';
   editing = null;
   columns.replaceChildren();
@@ -61,7 +64,7 @@ async function api(path, method = 'GET', data) {
   });
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && path.startsWith('boards')) renderAccount(null);
+    if (response.status === 401 && path !== 'login') renderAccount(null);
     throw new Error(result.error);
   }
   return result;
@@ -84,7 +87,7 @@ async function run(task) {
       focusTarget.focus();
     }
   } catch (err) {
-    const container = dialog.open ? 'dialog' : $('#auth').hidden ? '#workspace' : '#auth';
+    const container = $('dialog[open]') ? 'dialog[open]' : $('#auth').hidden ? '#workspace' : '#auth';
     $(container + ' [role=alert]').textContent = err instanceof TypeError
       ? 'Could not reach TaskFlow. Please try again.' : err.message;
   } finally {
@@ -154,6 +157,10 @@ function renderLists(lists) {
 function renderBoards(boards, board = null) {
   $('#move-status').textContent = '';
   selected = board;
+  $('#invitations').hidden = Boolean(board) || !$('#inbox').childElementCount;
+  $('#rename').hidden = $('#delete').hidden = board?.role !== 'owner';
+  $('#members').onclick = () => run(() => sharing.open(board));
+  $('.privacy').textContent = board ? 'Visible to board members only' : 'Boards you own or have joined';
   $('#lists').hidden = !board;
   if (!board) columns.replaceChildren();
   $('#back').hidden = $('#actions').hidden = !board;
@@ -168,6 +175,10 @@ function renderBoards(boards, board = null) {
     const tile = document.createElement('button');
     tile.className = 'tile color-' + (item.id % 5);
     tile.textContent = item.name;
+    const role = document.createElement('span');
+    role.className = 'tile-role';
+    role.textContent = item.role;
+    tile.append(role);
     tile.onclick = () => run(async () => {
       const path = 'boards/' + item.id;
       const [board, lists] = await Promise.all([api(path), api(path + '/lists')]);
@@ -181,7 +192,9 @@ function renderBoards(boards, board = null) {
 }
 
 async function listBoards() {
-  renderBoards(await api('boards'));
+  const [boards, invitations] = await Promise.all([api('boards'), api('invitations')]);
+  sharing.renderInbox(invitations);
+  renderBoards(boards);
 }
 
 async function account(action, data) {
