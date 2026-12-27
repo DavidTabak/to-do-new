@@ -1,6 +1,6 @@
 import { enableDragging } from './drag.js';
 import { setupSharing } from './sharing.js';
-import { loadDetails, readDetails, showSummary } from './details.js';
+import { loadDetails, readDetails, showSummary, loadAssignees, readAssignees } from './details.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#auth form');
@@ -116,6 +116,14 @@ enableDragging($('#lists'), (card, destination, before) => {
   });
 });
 
+function openCard(action, card, listId) {
+  run(async () => {
+    const {members} = await api('boards/' + selected.id + '/members');
+    loadAssignees(members, card?.assignees);
+    edit(action, 'card', card, listId);
+  });
+}
+
 function renderCards(column, listId, cards) {
   const container = column.querySelector('.cards');
   container.replaceChildren();
@@ -124,7 +132,7 @@ function renderCards(column, listId, cards) {
     button.className = 'card';
     button.dataset.card = card.id;
     button.textContent = card.name;
-    showSummary(button, card.details);
+    showSummary(button, card);
     const view = selected.role === 'viewer';
     if (view) button.classList.add('read-only');
     else {
@@ -134,7 +142,7 @@ function renderCards(column, listId, cards) {
       grip.setAttribute('aria-hidden', 'true');
       button.append(grip);
     }
-    button.onclick = () => edit(view ? 'View' : 'Edit', 'card', card, listId);
+    button.onclick = () => openCard(view ? 'View' : 'Edit', card, listId);
     container.append(button);
   }
 }
@@ -155,7 +163,7 @@ function renderLists(lists) {
     const add = column.querySelector('.add-card');
     add.hidden = selected.role === 'viewer';
     add.setAttribute('aria-label', 'Add card to ' + list.name);
-    add.onclick = () => edit('Add', 'card', null, list.id);
+    add.onclick = () => openCard('Add', null, list.id);
     renderCards(column, list.id, list.cards);
     columns.append(column);
   }
@@ -254,7 +262,10 @@ $('#editor').onsubmit = event => {
     const path = item ? base + '/' + item.id : base;
     const method = {Create:'POST', Add:'POST', Rename:'PATCH', Edit:'PATCH', Delete:'DELETE'}[action];
     const payload = {name};
-    if (type === 'card' && action !== 'Delete') payload.details = readDetails();
+    if (type === 'card' && action !== 'Delete') {
+      payload.details = readDetails();
+      payload.assigneeIds = readAssignees();
+    }
     const result = await api(path, method, payload);
     dialog.close();
     if (type === 'card') {
@@ -275,6 +286,7 @@ dialog.onclose = () => {
   if (dialog.open) return;
   editing = null;
   loadDetails();
+  loadAssignees([]);
 };
 dialog.oncancel = event => { if (busy) event.preventDefault(); };
 $('#cancel').onclick = () => dialog.close();

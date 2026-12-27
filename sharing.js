@@ -100,5 +100,5 @@ export function createSharing(db) {
     reply(201, invitation);
   }
 
-  return {findBoard, listBoards, handle};
+  return {findBoard, listBoards, roster, handle};
 }

@@ -37,8 +37,11 @@ function detailError(details) {
   }
 }
 
-function cardData({id, name, details}) {
-  return details ? {id, name, details: JSON.parse(details)} : {id, name};
+function cardData({id, name, details, assignees}) {
+  const card = {id, name};
+  if (details) card.details = JSON.parse(details);
+  if (assignees !== '[]') card.assignees = JSON.parse(assignees);
+  return card;
 }
 
 export function makeServer(file) {
@@ -80,6 +83,18 @@ export function makeServer(file) {
   }
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
   const sharing = createSharing(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS card_assignees (
+      card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      PRIMARY KEY (card_id, user_id)
+    );
+    CREATE TRIGGER IF NOT EXISTS clear_assignments AFTER DELETE ON board_members BEGIN
+      DELETE FROM card_assignees WHERE user_id=OLD.user_id AND card_id IN (
+        SELECT c.id FROM cards c JOIN lists l ON l.id=c.list_id WHERE l.board_id=OLD.board_id
+      );
+    END;
+  `);
   const createBoard = db.prepare("INSERT INTO boards(owner_id,name) VALUES(?,?) RETURNING id,name,'owner' AS role");
   const renameBoard = db.prepare("UPDATE boards SET name=? WHERE owner_id=? AND id=? RETURNING id,name,'owner' AS role");
   const deleteBoard = db.prepare('DELETE FROM boards WHERE owner_id=? AND id=? RETURNING id');
@@ -88,10 +103,35 @@ export function makeServer(file) {
   const renameList = db.prepare('UPDATE lists SET name=? WHERE board_id=? AND id=? RETURNING id,name');
   const deleteList = db.prepare('DELETE FROM lists WHERE board_id=? AND id=? RETURNING id');
   const findList = db.prepare('SELECT id FROM lists WHERE board_id=? AND id=?');
-  const cardRows = db.prepare('SELECT id, name, details FROM cards WHERE list_id=? ORDER BY position,id');
+  const cardSelect = `SELECT id, name, details,
+    (SELECT json_group_array(json_object('id',u.id,'email',u.email) ORDER BY u.email)
+     FROM card_assignees a JOIN users u ON u.id=a.user_id WHERE a.card_id=cards.id) AS assignees
+    FROM cards`;
+  const cardRows = db.prepare(cardSelect + ' WHERE list_id=? ORDER BY position,id');
+  const getCard = db.prepare(cardSelect + ' WHERE id=?');
   const listCards = id => cardRows.all(id).map(cardData);
   const addCard = db.prepare(`INSERT INTO cards(list_id,name,details,position)
-    SELECT ?, ?, ?, COALESCE(MAX(position),-1)+1 FROM cards WHERE list_id=? RETURNING id,name,details`);
+    SELECT ?, ?, ?, COALESCE(MAX(position),-1)+1 FROM cards WHERE list_id=? RETURNING id`);
+  const editCard = db.prepare('UPDATE cards SET name=?, details=COALESCE(?,details) WHERE list_id=? AND id=? RETURNING id');
+  const clearAssignees = db.prepare('DELETE FROM card_assignees WHERE card_id=?');
+  const assign = db.prepare('INSERT INTO card_assignees(card_id,user_id) VALUES(?,?)');
+
+  function saveCard(parent, target, name, details, assigneeIds) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const card = target ? editCard.get(name, details, parent, target) : addCard.get(parent, name, details, parent);
+      if (!card) return null;
+      if (assigneeIds !== undefined) {
+        clearAssignees.run(card.id);
+        for (const userId of assigneeIds) assign.run(card.id, userId);
+      }
+      const result = cardData(getCard.get(card.id));
+      db.exec('COMMIT');
+      return result;
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+    }
+  }
   const locateCard = db.prepare('SELECT id FROM cards WHERE list_id=? AND id=?');
   const placeCard = db.prepare('UPDATE cards SET list_id=?, position=? WHERE id=?');
 
@@ -112,7 +152,6 @@ export function makeServer(file) {
       if (db.isTransaction) db.exec('ROLLBACK');
     }
   }
-  const editCard = db.prepare('UPDATE cards SET name=?, details=COALESCE(?,details) WHERE list_id=? AND id=? RETURNING id,name,details');
   const deleteCard = db.prepare('DELETE FROM cards WHERE list_id=? AND id=? RETURNING id');
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -173,8 +212,16 @@ export function makeServer(file) {
             const {description, dueDate, labels, checklist} = body.details;
             details = JSON.stringify({description, dueDate, labels, checklist: checklist.map(({text, done}) => ({text, done}))});
           }
+          const assignees = body?.assigneeIds;
+          if (name !== undefined && assignees !== undefined) {
+            const members = new Set(sharing.roster.all(id).map(person => person.id));
+            if (!Array.isArray(assignees) || assignees.length !== new Set(assignees).size ||
+                assignees.some(userId => !members.has(userId))) {
+              return error(400, 'Choose current board members only.');
+            }
+          }
           if (!cardRoute[3]) {
-            if (req.method === 'POST') return reply(201, cardData(addCard.get(parent, name, details, parent)));
+            if (req.method === 'POST') return reply(201, saveCard(parent, null, name, details, assignees));
             if (req.method === 'GET') return reply(200, listCards(parent));
             return error(405, 'Method not allowed.');
           }
@@ -190,11 +237,11 @@ export function makeServer(file) {
             return changed ? reply(200, changed) : error(409, 'Could not move card. Reopen the board and try again.');
           }
           let card;
-          if (req.method === 'PATCH') card = editCard.get(name, details, parent, target);
+          if (req.method === 'PATCH') card = saveCard(parent, target, name, details, assignees);
           else if (req.method === 'DELETE') card = deleteCard.get(parent, target);
           else return error(405, 'Method not allowed.');
           if (!card) return error(404, 'Card not found.');
-          return reply(200, req.method === 'DELETE' ? card : cardData(card));
+          return reply(200, card);
         }
         const [, , lists, listId] = boardRoute;
         if (lists) {

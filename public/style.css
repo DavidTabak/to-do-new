@@ -109,6 +109,11 @@ small, #count { color:#68677a; font-weight:400; margin-left:6px }
 .tag-4 { background:#ffdef1; color:#963d74 }
 .late { background:#ffe1e4; color:#a5253e }
 .notes { background:none; padding-inline:2px }
+.assignee { color:#4935a5; background:#efecff; border-radius:12px }
+#assignees { display:flex; flex-wrap:wrap; gap:6px; max-height:116px; overflow:auto; padding:2px }
+#details #assignees label { display:flex; align-items:center; gap:6px; margin:0; padding:6px 10px; border-radius:9px; background:#f5f5fa; font-weight:400; font-size:13px; overflow-wrap:anywhere; max-width:100% }
+#details #assignees label:has(:checked) { color:#4935a5; background:#efecff }
+#assignees input { width:16px; height:16px; margin:0; flex:none; accent-color:#6246ed }
 .check-row, .new-item { display:flex; align-items:center; gap:8px }
 #details .check-row input[type=checkbox] { width:17px; height:17px; flex:none; accent-color:#6246ed }
 #details .check-row input[type=text] { border-color:transparent; padding:6px }

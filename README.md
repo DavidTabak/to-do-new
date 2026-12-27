@@ -46,6 +46,10 @@ When creating or editing a card, you can add a description, a due date, and labe
 
 Cards show labels, a due date, and checklist progress on the board. Overdue dates use your local calendar. Details stay with the card when you move it.
 
+## Assign cards
+
+When adding or editing a card, check one or more board members under **Assigned to** and save. Uncheck everyone to clear the assignment. Any current member, including a viewer, can be assigned. Removing someone from a board clears their assignments on that board.
+
 ## Move cards
 
 Drag a card within a list or to another list on the same board. The purple line shows where it will land. On a touchscreen, drag the dotted handle. Press Escape during a drag to cancel.
