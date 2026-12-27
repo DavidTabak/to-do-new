@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 580">
+  <defs>
+    <path id="star" d="M0 -22 Q3 -3 19 0 Q3 3 0 22 Q-3 3 -19 0 Q-3 -3 0 -22Z"/>
+    <g id="check">
+      <rect width="36" height="36" rx="10" fill="#89e2bc"/>
+      <path d="M9 17l7 7 12-13" fill="none" stroke-width="4"/>
+    </g>
+  </defs>
+  <circle cx="300" cy="292" r="221" fill="#ded8ff"/>
+  <g stroke="#29233e" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M62 330C-12 185 206 106 172 185S-10 152 256 79M406 492C610 435 575 232 482 288S565 390 567 192" fill="none" stroke-dasharray="6 11" stroke-width="2.5"/>
+    <g transform="rotate(-9 290 300)">
+      <rect x="153" y="121" width="282" height="352" rx="26" fill="#29233e"/>
+      <rect x="145" y="112" width="282" height="352" rx="26" fill="#967aff"/>
+      <rect x="166" y="134" width="240" height="306" rx="15" fill="white"/>
+      <path d="M248 101h14a24 24 0 0 1 48 0h14q18 0 18 18v28H230v-28q0-18 18-18Z" fill="#ffce56"/>
+      <circle cx="286" cy="101" r="6" fill="white"/>
+      <use href="#check" x="194" y="194"/>
+      <use href="#check" x="194" y="266"/>
+      <rect x="194" y="338" width="36" height="36" rx="10" fill="#f3f0ff"/>
+      <path d="M252 205h102m-102 72h75m-75 72h99" stroke-width="10"/>
+      <path d="M252 224h68m-68 72h102m-102 72h52" stroke="#d6d1e6" stroke-width="8"/>
+    </g>
+    <g transform="translate(452 209) rotate(33)">
+      <rect x="5" y="6" width="44" height="208" rx="12" fill="#29233e"/>
+      <rect width="44" height="208" rx="12" fill="#ffa3b6"/>
+      <path d="M0 35h44v165l-22 53L0 200Z" fill="#ffcf56"/>
+      <path d="M0 29h44v16H0Z" fill="white"/>
+      <path d="M22 46v145" stroke="#e59636"/>
+      <path d="M0 200q11-15 22 0 11-15 22 0l-22 53Z" fill="#ffebcd"/>
+      <path d="M14 235h16l-8 18Z" fill="#29233e"/>
+    </g>
+    <g transform="translate(146 385) rotate(10)">
+      <circle cx="4" cy="6" r="56" fill="#29233e"/>
+      <circle r="56" fill="#ffcf56"/>
+      <path d="M-14-15v10m28-10v10" stroke-width="7"/>
+      <path d="M-25 9q25 34 50 0" fill="none" stroke-width="5"/>
+    </g>
+    <use href="#star" x="441" y="116" fill="#ffcf56"/>
+    <use href="#star" x="105" y="134" fill="white"/>
+    <use href="#star" x="465" y="456" fill="white"/>
+    <path d="M481 163l18-22m-4 37 27-8M71 384l-20-6m30-14-16-18" fill="none" stroke-width="5"/>
+  </g>
+</svg>

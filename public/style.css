@@ -1,0 +1,30 @@
+* { box-sizing: border-box }
+body { margin:0; display:grid; grid-template-columns:1fr 1fr; min-height:100svh; color:#1e1b33; font:16px/1.5 "Segoe UI",Arial,sans-serif }
+main { display:flex; flex-direction:column; padding:clamp(28px,4vw,72px) }
+header { display:flex; align-items:center; gap:10px; font-size:28px; font-weight:750; letter-spacing:-1.2px }
+section { width:min(100%,380px); margin:auto; padding:55px 0 80px }
+h1 { font-size:clamp(32px,3vw,40px); letter-spacing:-1.5px; margin:0; line-height:1.2 }
+p { color:#68677a; margin:10px 0 0; overflow-wrap:anywhere }
+form { margin-top:32px }
+label { display:block; font-size:14px; font-weight:600; margin:20px 0 7px }
+input { width:100%; border:1px solid #d8d7e2; border-radius:10px; padding:13px 15px; font:inherit; color:inherit; background:white }
+input::placeholder { color:#888798 }
+input:focus { outline:3px solid #edeaff; border-color:#7054ed }
+.field { position:relative }
+#password { padding-right:50px }
+button { background:none; border:0; padding:0; color:#583bdb; cursor:pointer; font:inherit; font-weight:600 }
+#eye { position:absolute; top:0; right:0; height:100%; width:50px; color:#757285; display:grid; place-items:center }
+#slash { visibility:hidden }
+#password[type=text] + button #slash { visibility:visible }
+.primary { background:#6246ed; color:white; width:100%; padding:14px; border-radius:10px; margin-top:26px }
+.primary:hover { background:#5034d6 }
+button:disabled { opacity:.65; cursor:wait }
+.switch { margin-top:24px; text-align:center; font-size:15px; color:#68677a }
+#switch:hover { text-decoration:underline }
+[role=alert] { color:#b02c44; font-size:14px; text-align:center }
+aside { display:grid; place-items:center; background:#eeebff; margin:16px 16px 16px 0; border-radius:24px }
+img { width:94%; max-width:720px }
+@media(max-width:760px) {
+  body { grid-template-columns:1fr }
+  aside { display:none }
+}

@@ -1,0 +1,118 @@
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+
+const derive = promisify(scrypt);
+const random = () => randomBytes(32).toString('hex');
+const digest = token => createHash('sha256').update(token).digest('hex');
+const week = 7 * 86400;
+const assets = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/app.js', ['app.js', 'text/javascript']],
+  ['/style.css', ['style.css', 'text/css']],
+  ['/tasks.svg', ['tasks.svg', 'image/svg+xml']]
+]);
+
+export function makeServer(file) {
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash BLOB NOT NULL)');
+  db.exec('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL)');
+  const attempts = new Map();
+  const server = createServer(async (req, res) => {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    function reply(status, body) {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(body));
+    }
+    const error = (status, message) => reply(status, {error: message});
+    try {
+      const path = req.url.split('?')[0];
+      if (req.method === 'GET' && assets.has(path)) {
+        const [name, type] = assets.get(path);
+        res.setHeader('Content-Type', type + '; charset=utf-8');
+        return res.end(readFileSync(new URL('./public/' + name, import.meta.url)));
+      }
+
+      const cookie = req.headers.cookie?.match(/(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/);
+      const current = digest(cookie?.[1] ?? '');
+      if (req.method === 'GET' && path === '/api/me') {
+        const user = db.prepare('SELECT email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?').get(current, Date.now());
+        return reply(200, user ?? {email: null});
+      }
+      if (req.method !== 'POST' || !['/api/signup','/api/login','/api/logout'].includes(path)) {
+        return error(404, 'Not found.');
+      }
+      if (req.headers['content-type'] !== 'application/json' ||
+          (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
+        return error(403, 'Invalid request.');
+      }
+      function setSession(value, age) {
+        res.setHeader('Set-Cookie', 'sid=' + value + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + age);
+      }
+      if (path === '/api/logout') {
+        db.prepare('DELETE FROM sessions WHERE token=?').run(current);
+        setSession('', 0);
+        return reply(200, {email: null});
+      }
+
+      const ip = req.socket.remoteAddress;
+      const limit = attempts.get(ip);
+      if (!limit || limit.until <= Date.now()) {
+        attempts.set(ip, {count: 1, until: Date.now() + 60000});
+      } else if (++limit.count > 15) {
+        return error(429, 'Too many attempts. Try again in a minute.');
+      }
+      let raw = '';
+      req.setEncoding('utf8');
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 4096) return error(413, 'Request too large.');
+      }
+      let body;
+      try { body = JSON.parse(raw); }
+      catch { return error(400, 'Invalid request.'); }
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = body?.password;
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return error(400, 'Enter a valid email address.');
+      }
+      if (typeof password !== 'string' || password.length < 8 || password.length > 256) {
+        return error(400, 'Use 8 to 256 characters for your password.');
+      }
+      const signup = path === '/api/signup';
+      const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+      const salt = signup || !user ? random() : user.salt;
+      const hash = await derive(password, salt, 64, {N: 32768, maxmem: 64 * 1024 * 1024});
+      let id = user?.id;
+      if (signup) {
+        const result = db.prepare('INSERT INTO users(email,salt,hash) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING').run(email,salt,hash);
+        if (!result.changes) return error(409, 'An account with this email already exists. Try logging in.');
+        id = result.lastInsertRowid;
+      } else if (!user || !timingSafeEqual(user.hash, hash)) {
+        return error(401, 'Incorrect email or password.');
+      }
+      const token = random();
+      db.prepare('DELETE FROM sessions WHERE expires<=? OR token=?').run(Date.now(), current);
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token), id, Date.now() + week * 1000);
+      setSession(token, week);
+      reply(signup ? 201 : 200, {email});
+    } catch (err) {
+      console.error(err.message);
+      error(500, 'Something went wrong. Please try again.');
+    }
+  });
+  server.on('close', () => db.close());
+  return server;
+}
+
+if (import.meta.main) {
+  mkdirSync('data', {recursive: true});
+  const port = Number(process.env.PORT || 3000);
+  makeServer('data/tidy.sqlite').listen(port, '127.0.0.1', () => {
+    console.log('TaskFlow is running at http://127.0.0.1:' + port);
+  });
+}
