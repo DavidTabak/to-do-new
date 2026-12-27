@@ -57,6 +57,14 @@ img { width:94%; max-width:720px }
 .card, .add-card { text-align:left; padding:11px 12px; font-size:15px }
 .card { min-width:0; overflow-wrap:anywhere; background:white; color:inherit; font-weight:400; border:1px solid #e1e0ed; box-shadow:0 2px 3px #2420440a }
 .card:hover { border-color:#9984ff }
+.card { position:relative; padding-right:34px; cursor:grab; user-select:none; border-radius:8px }
+.grip { position:absolute; right:0; top:0; bottom:0; width:34px; display:grid; place-items:center; touch-action:none }
+.grip::before { content:""; width:12px; height:18px; background:radial-gradient(circle,#9793aa 1.35px,transparent 1.6px) 0 0/6px 6px }
+.dragging { opacity:.35; border-style:dashed }
+.drag-preview, .drop-line { position:fixed; pointer-events:none; z-index:10 }
+.drag-preview { left:0; top:0; box-shadow:0 8px 24px #34296128; border-color:#9984ff }
+.drop-line { height:3px; background:#6246ed; border-radius:2px }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
 .add-card { width:100%; padding-block:8px; margin-top:6px }
 .add-card:hover { background:#e6e2ff }
 #delete-card { margin-right:auto; color:#b02c44 }

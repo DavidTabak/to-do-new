@@ -158,3 +158,43 @@ test('cards persist in their list and only the board owner can manage them', asy
   await call(lists + '/' + todo.id, 200, {}, alice, {}, 'DELETE');
   await call(path, 404, undefined, alice);
 });
+
+test('card moves persist, reject invalid destinations, and keep boards private', async t => {
+  const {call, credentials, start, stop} = await setup(t);
+  const alice = (await call('signup', 201, credentials)).sid;
+  const bob = (await call('signup', 201, {...credentials, email:'bob@example.com'})).sid;
+  const create = async (url, name, sid = alice) => (await call(url, 201, {name}, sid)).data.id;
+  const lists = 'boards/' + await create('boards', 'Home') + '/lists';
+  const first = await create(lists, 'Open');
+  const last = await create(lists, 'Done');
+  const outside = await create('boards/' + await create('boards', 'Other') + '/lists', 'Other');
+  const privateList = await create('boards/' + await create('boards', 'Private', bob) + '/lists', 'Private', bob);
+  const path = id => lists + '/' + id + '/cards';
+  const a = await create(path(first), 'A');
+  const b = await create(path(first), 'B');
+  const c = await create(path(first), 'C');
+  const move = (from, card, listId, beforeId, status = 200, sid = alice) =>
+    call(path(from) + '/' + card, status, {listId, beforeId}, sid, {}, 'PUT');
+  async function order(expected) {
+    const rows = (await call(lists, 200, undefined, alice)).data;
+    assert.deepEqual(rows.map(list => list.cards.map(card => card.name)), expected);
+  }
+  await move(first, c, first, a);
+  await order([['C','A','B'], []]);
+  await move(first, c, first, null);
+  await move(first, b, last, null);
+  await move(first, a, last, b);
+  await order([['C'], ['A','B']]);
+  await move(first, c, last, c, 400);
+  await move(first, c, last, 999, 409);
+  await move(first, c, outside, null, 409);
+  await move(first, c, privateList, null, 409);
+  await move(first, c, last, null, 404, bob);
+  await move(first, c, last, null, 401, '');
+  await move(first, a, last, null, 409);
+  await move(last, b, last, a);
+  await create(path(last), 'D');
+  await stop();
+  await start();
+  await order([['C'], ['B','A','D']]);
+});

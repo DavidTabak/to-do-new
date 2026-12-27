@@ -11,6 +11,7 @@ const week = 7 * 86400;
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/drag.js', ['drag.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/tasks.svg', ['tasks.svg', 'image/svg+xml']]
 ]);
@@ -36,10 +37,18 @@ export function makeServer(file) {
     CREATE TABLE IF NOT EXISTS cards (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL DEFAULT 0,
       name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 200)
     );
     CREATE INDEX IF NOT EXISTS cards_list ON cards(list_id, id);
   `);
+  // Existing installations displayed cards by creation ID.
+  if (!db.prepare('PRAGMA table_info(cards)').all().some(col => col.name === 'position')) {
+    db.exec(`BEGIN IMMEDIATE;
+      ALTER TABLE cards ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+      UPDATE cards SET position=id;
+      COMMIT;`);
+  }
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
   const listBoards = db.prepare('SELECT id, name FROM boards WHERE owner_id=? ORDER BY id DESC');
   const findBoard = db.prepare('SELECT id, name FROM boards WHERE owner_id=? AND id=?');
@@ -51,8 +60,29 @@ export function makeServer(file) {
   const renameList = db.prepare('UPDATE lists SET name=? WHERE board_id=? AND id=? RETURNING id,name');
   const deleteList = db.prepare('DELETE FROM lists WHERE board_id=? AND id=? RETURNING id');
   const findList = db.prepare('SELECT id FROM lists WHERE board_id=? AND id=?');
-  const listCards = db.prepare('SELECT id, name FROM cards WHERE list_id=? ORDER BY id');
-  const addCard = db.prepare('INSERT INTO cards(list_id,name) VALUES(?,?) RETURNING id,name');
+  const listCards = db.prepare('SELECT id, name FROM cards WHERE list_id=? ORDER BY position,id');
+  const addCard = db.prepare(`INSERT INTO cards(list_id,name,position)
+    SELECT ?, ?, COALESCE(MAX(position),-1)+1 FROM cards WHERE list_id=? RETURNING id,name`);
+  const locateCard = db.prepare('SELECT id FROM cards WHERE list_id=? AND id=?');
+  const placeCard = db.prepare('UPDATE cards SET list_id=?, position=? WHERE id=?');
+
+  function moveCard(board, source, card, destination, before) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!findList.get(board, destination) || !locateCard.get(source, card)) return null;
+      const ids = listCards.all(destination).map(row => row.id).filter(id => id !== card);
+      const index = before === null ? ids.length : ids.indexOf(before);
+      if (index < 0) return null;
+      ids.splice(index, 0, card);
+      ids.forEach((id, position) => placeCard.run(destination, position, id));
+      const result = [{id: destination, cards: listCards.all(destination)}];
+      if (source !== destination) result.push({id: source, cards: listCards.all(source)});
+      db.exec('COMMIT');
+      return result;
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+    }
+  }
   const editCard = db.prepare('UPDATE cards SET name=? WHERE list_id=? AND id=? RETURNING id,name');
   const deleteCard = db.prepare('DELETE FROM cards WHERE list_id=? AND id=? RETURNING id');
   const server = createServer(async (req, res) => {
@@ -81,11 +111,11 @@ export function makeServer(file) {
       const cardRoute = path.match(/^\/api\/boards\/([1-9]\d*)\/lists\/([1-9]\d*)\/cards(?:\/([1-9]\d*))?$/);
       const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*)(?:\/(lists)(?:\/([1-9]\d*))?)?)?$/);
       if (cardRoute || boardRoute || (req.method === 'GET' && path === '/api/me')) {
-        let name;
-        if (['POST','PATCH'].includes(req.method)) {
-          const body = await readBody();
+        let name, body;
+        if (['POST','PATCH','PUT'].includes(req.method)) {
+          body = await readBody();
           if (res.writableEnded) return;
-          name = typeof body?.name === 'string' ? body.name.trim() : '';
+          if (req.method !== 'PUT') name = typeof body?.name === 'string' ? body.name.trim() : '';
         }
         const account = sessionUser.get(current, Date.now());
         if (path === '/api/me') return reply(200, {email: account?.email ?? null});
@@ -105,12 +135,21 @@ export function makeServer(file) {
             return error(404, 'List not found.');
           }
           if (!cardRoute[3]) {
-            if (req.method === 'POST') return reply(201, addCard.get(parent, name));
+            if (req.method === 'POST') return reply(201, addCard.get(parent, name, parent));
             if (req.method === 'GET') return reply(200, listCards.all(parent));
             return error(405, 'Method not allowed.');
           }
           const target = Number(cardRoute[3]);
           if (!Number.isSafeInteger(target)) return error(404, 'Card not found.');
+          if (req.method === 'PUT') {
+            const {listId, beforeId} = body ?? {};
+            if (!Number.isSafeInteger(listId) || listId < 1 ||
+                (beforeId !== null && (!Number.isSafeInteger(beforeId) || beforeId < 1 || beforeId === target))) {
+              return error(400, 'Invalid card position.');
+            }
+            const changed = moveCard(id, parent, target, listId, beforeId);
+            return changed ? reply(200, changed) : error(409, 'Could not move card. Reopen the board and try again.');
+          }
           let card;
           if (req.method === 'PATCH') card = editCard.get(name, parent, target);
           else if (req.method === 'DELETE') card = deleteCard.get(parent, target);

@@ -1,3 +1,5 @@
+import { enableDragging } from './drag.js';
+
 const $ = selector => document.querySelector(selector);
 const form = $('#auth form');
 const password = $('#password');
@@ -11,6 +13,7 @@ let editing;
 let busy = false;
 
 function renderAccount(email) {
+  $('#move-status').textContent = '';
   const signedIn = Boolean(email);
   dialog.close();
   itemName.value = '';
@@ -89,6 +92,25 @@ async function run(task) {
   }
 }
 
+enableDragging($('#lists'), (card, destination, before) => {
+  const source = card.closest('.column').dataset.id;
+  const path = 'boards/' + selected.id + '/lists/' + source + '/cards/' + card.dataset.card;
+  run(async () => {
+    const changed = await api(path, 'PUT', {
+      listId: Number(destination.dataset.id),
+      beforeId: before ? Number(before.dataset.card) : null
+    });
+    for (const list of changed) {
+      const column = columns.querySelector('[data-id="' + list.id + '"]');
+      renderCards(column, list.id, list.cards);
+    }
+    const moved = destination.querySelector('[data-card="' + card.dataset.card + '"]');
+    const index = Array.from(moved.parentElement.children).indexOf(moved);
+    $('#move-status').textContent = 'Moved to ' + destination.querySelector('h2').textContent + ', position ' + (index + 1);
+    return moved;
+  });
+});
+
 function renderCards(column, listId, cards) {
   const container = column.querySelector('.cards');
   container.replaceChildren();
@@ -97,6 +119,11 @@ function renderCards(column, listId, cards) {
     button.className = 'card';
     button.dataset.card = card.id;
     button.textContent = card.name;
+    button.setAttribute('aria-describedby', 'move-help');
+    const grip = document.createElement('span');
+    grip.className = 'grip';
+    grip.setAttribute('aria-hidden', 'true');
+    button.append(grip);
     button.onclick = () => edit('Edit', 'card', card, listId);
     container.append(button);
   }
@@ -123,6 +150,7 @@ function renderLists(lists) {
 }
 
 function renderBoards(boards, board = null) {
+  $('#move-status').textContent = '';
   selected = board;
   $('#lists').hidden = !board;
   if (!board) columns.replaceChildren();

@@ -28,6 +28,12 @@ Open a board and choose **Add list**. Give the list a name, then select **Add li
 
 Choose **Add card** under a list, enter a title of up to 200 characters, and select **Add card** to save it. Select a card to edit its title or choose **Delete card** and confirm. Deleting a list or board also deletes its cards.
 
+## Move cards
+
+Drag a card within a list or to another list on the same board. The purple line shows where it will land. On a touchscreen, drag the dotted handle. Press Escape during a drag to cancel.
+
+With a card focused, use **Alt + Up/Down** to reorder it or **Alt + Left/Right** to move it to the end of a neighboring list. TaskFlow saves the order automatically.
+
 ## Local data
 
 On first startup, TaskFlow creates `data/tidy.sqlite` to store accounts, sessions, boards, lists, and cards. Git ignores the `data/` folder. Sessions last up to seven days and end when you log out.
