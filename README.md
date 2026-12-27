@@ -24,7 +24,13 @@ Select **New board**, enter a name, and choose **Create board**. Select a board 
 
 Open a board you own and choose **Members**. Enter a registered TaskFlow email and select **Invite**. The invitation appears inside TaskFlow. No email is sent.
 
-The recipient can open **My boards** and choose **Accept** to join or **Decline** to dismiss the invitation. Pending invitations give no access. Members can work with lists and cards. Only the owner can invite people, rename the board, or delete it.
+The recipient can open **My boards** and choose **Accept** to join or **Decline** to dismiss the invitation. Pending invitations give no access. Choose **Editor** (the default) or **Viewer** when inviting someone.
+
+## Board roles
+
+- **Owner** can manage members, rename or delete the board, and edit all its content. To change a role or remove a member, open **Members**. Ownership stays with the board creator.
+- **Editor** can add, change, and delete lists and cards, and move cards.
+- **Viewer** can read the board, card details, and member list. They cannot change board content.
 
 ## Manage lists
 

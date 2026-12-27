@@ -151,4 +151,15 @@ dialog:has(#details:not([hidden])) footer { position:sticky; bottom:-1px; backgr
 #invite input { min-width:0; padding-block:11px }
 #sharing #invite-status { color:#11634b }
 #roster { margin-top:20px }
+.member > span:first-child { flex:1 }
+select { font:inherit; font-size:14px; border-radius:9px; padding:10px 8px; border:1px solid #d8d7e2; background:white; color:inherit; max-width:100% }
+.remove-member { color:#b02c44; font-size:14px }
+.card.read-only { cursor:pointer; padding-right:12px }
+#details:disabled :is(.new-item, .check-row button) { display:none }
+#details:disabled :is(input, textarea) { opacity:1; color:inherit; background:#fafafe }
+@media(max-width:500px) {
+  .invite-row, .member { flex-wrap:wrap; gap:8px }
+  #invite-email, .member > span:first-child { flex:1 0 100% }
+  .invite-row select, .member select { flex:1 }
+}
 .member-role { flex:none; background:#f1f1f8; padding:4px 10px; border-radius:7px }
