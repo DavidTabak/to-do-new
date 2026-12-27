@@ -14,6 +14,7 @@ export function setupSharing(api, run, listBoards) {
   const inbox = $('#inbox');
   const roster = $('#roster');
   const status = $('#invite-status');
+  let drawRoster;
 
   function renderInbox(invitations) {
     inbox.replaceChildren();
@@ -38,7 +39,9 @@ export function setupSharing(api, run, listBoards) {
   async function open(board) {
     const path = 'boards/' + board.id;
     async function refresh() {
-      const {members, pending} = await api(path + '/members');
+      drawRoster(await api(path + '/members'));
+    }
+    drawRoster = ({members, pending}) => {
       roster.replaceChildren();
       for (const person of [...members, ...pending]) {
         const row = element('div', '', 'member');
@@ -75,7 +78,7 @@ export function setupSharing(api, run, listBoards) {
         }
         roster.append(row);
       }
-    }
+    };
     await refresh();
     form.hidden = board.role !== 'owner';
     status.textContent = '';
@@ -103,5 +106,5 @@ export function setupSharing(api, run, listBoards) {
     form.reset();
     status.textContent = '';
   }
-  return {renderInbox, open, reset};
+  return {renderInbox, open, reset, update: data => drawRoster(data)};
 }

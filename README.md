@@ -4,7 +4,7 @@ TaskFlow is a lightweight to-do app built with JavaScript, Node.js, and SQLite. 
 
 ## Run locally
 
-These steps were tested with Node.js 24.18 and npm. TaskFlow uses only built-in Node.js modules, so you can skip `npm install`.
+These steps were tested with Node.js 24.18 and npm. Run `npm ci` to install the WebSocket server dependency.
 
 Start the server from the project folder.
 
@@ -59,6 +59,10 @@ Open a saved card and scroll to **Comments**. Owners and editors can write up to
 Drag a card within a list or to another list on the same board. The purple line shows where it will land. On a touchscreen, drag the dotted handle. Press Escape during a drag to cancel.
 
 With a card focused, use **Alt + Up/Down** to reorder it or **Alt + Left/Right** to move it to the end of a neighboring list. TaskFlow saves the order automatically.
+
+## Live updates
+
+Keep the board open in two browser sessions to see changes to lists, cards, comments and permissions without reloading. The status in the header shows when TaskFlow is reconnecting. After a disconnect, the browser reloads the latest board state. Use one TaskFlow server process for all connected users.
 
 ## Local data
 

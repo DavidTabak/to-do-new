@@ -37,6 +37,12 @@ img { width:94%; max-width:720px }
 #account { display:flex; align-items:center; gap:20px; margin-left:auto; font-size:14px; font-weight:400; letter-spacing:0; color:#68677a; min-width:0 }
 #account span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 #account button { white-space:nowrap }
+#live-status { font-size:12px; letter-spacing:0; color:#864909 }
+#live-status:empty, #remote-change:empty { display:none }
+#remote-change { background:#fff3de; color:#784b10; padding:10px; border-radius:9px; font-size:14px }
+@media(max-width:540px) {
+  #live-status { position:absolute; top:58px; margin:0 }
+}
 #workspace { width:min(90%,1080px); margin:clamp(32px,6vw,76px) auto }
 .toolbar, footer, #actions, .privacy { display:flex; gap:18px; align-items:center }
 .toolbar { justify-content:space-between; flex-wrap:wrap; margin-bottom:32px }

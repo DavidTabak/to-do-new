@@ -1,6 +1,7 @@
 import { enableDragging } from './drag.js';
 import { setupSharing } from './sharing.js';
 import { renderComments, showCommentCount } from './comments.js';
+import { watchLive } from './live.js';
 import { loadDetails, readDetails, showSummary, loadAssignees, readAssignees } from './details.js';
 
 const $ = selector => document.querySelector(selector);
@@ -14,9 +15,14 @@ let signup = false;
 let selected = null;
 let editing;
 let busy = false;
+let revision = 0;
+let stopLive;
 const sharing = setupSharing(api, run, listBoards);
 
 function renderAccount(email) {
+  revision++;
+  stopLive?.();
+  stopLive = null;
   $('#move-status').textContent = '';
   const signedIn = Boolean(email);
   dialog.close();
@@ -37,6 +43,12 @@ function renderAccount(email) {
   $('#account span').textContent = email || '';
   document.body.classList.toggle('signed-in', signedIn);
   if (signedIn) {
+    stopLive = watchLive({
+      refresh:refreshLive,
+      relevant:event => !selected || event.boardId === selected.id,
+      checkSession:async () => (await api('me')).email === email,
+      signedOut:() => renderAccount(null)
+    });
     form.reset();
     document.title = 'My boards · TaskFlow';
     return;
@@ -66,7 +78,7 @@ async function api(path, method = 'GET', data) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && path !== 'login') renderAccount(null);
-    throw new Error(result.error);
+    throw Object.assign(new Error(result.error), {status:response.status});
   }
   return result;
 }
@@ -78,6 +90,7 @@ function clearErrors() {
 async function run(task) {
   if (busy) return;
   busy = true;
+  revision++;
   clearErrors();
   const buttons = document.querySelectorAll('button');
   buttons.forEach(button => button.disabled = true);
@@ -97,7 +110,7 @@ async function run(task) {
   }
 }
 
-enableDragging($('#lists'), (card, destination, before) => {
+const dragging = enableDragging($('#lists'), (card, destination, before) => {
   if (selected?.role === 'viewer') return;
   const source = card.closest('.column').dataset.id;
   const path = 'boards/' + selected.id + '/lists/' + source + '/cards/' + card.dataset.card;
@@ -229,6 +242,81 @@ async function listBoards() {
   renderBoards(boards);
 }
 
+function refreshEditor(lists) {
+  if (!dialog.open || !editing?.item) return;
+  const {item, type, listId, action} = editing;
+  const list = lists.find(row => row.id === (listId ?? item.id));
+  const latest = type === 'board' ? selected : type === 'list' ? list : list?.cards.find(card => card.id === item.id);
+  // Posting a comment changes the count without changing the editable fields.
+  const fields = value => JSON.stringify([value?.name, value?.details, value?.assignees]);
+  if (fields(item) === fields(latest)) return;
+  if (action === 'View' && latest) {
+    itemName.value = latest.name;
+    loadDetails(latest.details);
+    editing.item = latest;
+    return;
+  }
+  $('#remote-change').textContent = 'This ' + type + ' changed or moved. Reopen it before saving.';
+  $('#save').hidden = true;
+  editing.stale = true;
+}
+
+async function refreshLive() {
+  if (busy || dragging()) return false;
+  const stamp = revision;
+  const stale = () => stamp !== revision || busy || dragging();
+  const board = selected;
+  if (!board) {
+    const [boards, invitations] = await Promise.all([api('boards'), api('invitations')]);
+    if (stale()) return false;
+    sharing.renderInbox(invitations);
+    renderBoards(boards);
+    return true;
+  }
+
+  const path = 'boards/' + board.id;
+  const card = dialog.open && editing?.type === 'card' && editing.item;
+  const rosterOpen = $('#sharing').open;
+  let current, lists, roster;
+  try {
+    [current, lists, roster] = await Promise.all([
+      api(path), api(path + '/lists'),
+      rosterOpen || (dialog.open && editing?.type === 'card') ? api(path + '/members') : null
+    ]);
+  } catch (err) {
+    if (err.status !== 404) throw err;
+    if (stale()) return false;
+    dialog.close();
+    sharing.reset();
+    renderBoards([]);
+    $('#workspace [role=alert]').textContent = 'This board is no longer available.';
+    return false;
+  }
+  if (stale()) return false;
+  const list = card && lists.find(row => row.cards.some(item => item.id === card.id));
+  let comments;
+  if (list && !$('#comments').hidden) {
+    comments = await api(path + '/lists/' + list.id + '/cards/' + card.id + '/comments');
+    if (stale()) return false;
+  }
+  if (board.role !== current.role) {
+    dialog.close();
+    $('#sharing').close();
+  }
+  const focused = document.activeElement.dataset.card;
+  renderBoards([], current);
+  renderLists(lists);
+  if (focused) columns.querySelector('[data-card="' + focused + '"]')?.focus({preventScroll:true});
+  if (rosterOpen && $('#sharing').open) sharing.update(roster);
+  refreshEditor(lists);
+  if (dialog.open && roster && editing?.type === 'card') {
+    const assigned = editing.action === 'View' ? editing.item.assignees : readAssignees().map(id => ({id}));
+    loadAssignees(roster.members, assigned);
+    if (comments) renderComments(comments);
+  }
+  return true;
+}
+
 async function account(action, data) {
   const result = await api(action, action === 'me' ? 'GET' : 'POST', data);
   signup = false;
@@ -238,6 +326,8 @@ async function account(action, data) {
 
 function edit(action, type = 'board', item = selected, listId) {
   clearErrors();
+  revision++;
+  $('#remote-change').textContent = '';
   editing = {action, type, item, listId};
   const deleting = action === 'Delete';
   const viewing = action === 'View';
@@ -270,7 +360,7 @@ function edit(action, type = 'board', item = selected, listId) {
 
 $('#editor').onsubmit = event => {
   event.preventDefault();
-  if (editing.action === 'View') return;
+  if (editing.action === 'View' || editing.stale) return;
   run(async () => {
     const {action, type, item, listId} = editing;
     if (action === 'Edit' && $('#comment').value.trim()) {

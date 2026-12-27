@@ -118,4 +118,5 @@ export function enableDragging(board, move) {
       finish(event);
     }
   });
+  return () => Boolean(drag);
 }
