@@ -33,6 +33,12 @@ export function makeServer(file) {
       name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80)
     );
     CREATE INDEX IF NOT EXISTS lists_board ON lists(board_id, id);
+    CREATE TABLE IF NOT EXISTS cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+      name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 200)
+    );
+    CREATE INDEX IF NOT EXISTS cards_list ON cards(list_id, id);
   `);
   const sessionUser = db.prepare('SELECT id, email FROM users JOIN sessions ON users.id = sessions.user_id WHERE token=? AND expires>?');
   const listBoards = db.prepare('SELECT id, name FROM boards WHERE owner_id=? ORDER BY id DESC');
@@ -44,6 +50,11 @@ export function makeServer(file) {
   const addList = db.prepare('INSERT INTO lists(board_id,name) VALUES(?,?) RETURNING id,name');
   const renameList = db.prepare('UPDATE lists SET name=? WHERE board_id=? AND id=? RETURNING id,name');
   const deleteList = db.prepare('DELETE FROM lists WHERE board_id=? AND id=? RETURNING id');
+  const findList = db.prepare('SELECT id FROM lists WHERE board_id=? AND id=?');
+  const listCards = db.prepare('SELECT id, name FROM cards WHERE list_id=? ORDER BY id');
+  const addCard = db.prepare('INSERT INTO cards(list_id,name) VALUES(?,?) RETURNING id,name');
+  const editCard = db.prepare('UPDATE cards SET name=? WHERE list_id=? AND id=? RETURNING id,name');
+  const deleteCard = db.prepare('DELETE FROM cards WHERE list_id=? AND id=? RETURNING id');
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('Cache-Control', 'no-store');
@@ -67,28 +78,54 @@ export function makeServer(file) {
           (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host))) {
         return error(403, 'Invalid request.');
       }
+      const cardRoute = path.match(/^\/api\/boards\/([1-9]\d*)\/lists\/([1-9]\d*)\/cards(?:\/([1-9]\d*))?$/);
       const boardRoute = path.match(/^\/api\/boards(?:\/([1-9]\d*)(?:\/(lists)(?:\/([1-9]\d*))?)?)?$/);
-      if (boardRoute || (req.method === 'GET' && path === '/api/me')) {
+      if (cardRoute || boardRoute || (req.method === 'GET' && path === '/api/me')) {
         let name;
-        if (boardRoute && ['POST','PATCH'].includes(req.method)) {
+        if (['POST','PATCH'].includes(req.method)) {
           const body = await readBody();
           if (res.writableEnded) return;
           name = typeof body?.name === 'string' ? body.name.trim() : '';
         }
         const account = sessionUser.get(current, Date.now());
-        if (!boardRoute) return reply(200, {email: account?.email ?? null});
+        if (path === '/api/me') return reply(200, {email: account?.email ?? null});
         if (!account) return error(401, 'Please log in again.');
         const owner = account.id;
-        const [, boardId, lists, listId] = boardRoute;
+        const boardId = (cardRoute || boardRoute)[1];
         const id = Number(boardId);
         if (boardId && !Number.isSafeInteger(id)) return error(404, 'Board not found.');
-        if (name !== undefined && (!name || name.length > 80 || /[\x00-\x1f]/.test(name))) {
-          return error(400, 'Enter a ' + (lists ? 'list' : 'board') + ' name of 1 to 80 characters.');
+        const limit = cardRoute ? 200 : 80;
+        if (name !== undefined && (!name || name.length > limit || /[\x00-\x1f]/.test(name))) {
+          const field = cardRoute ? 'card title' : boardRoute[2] ? 'list name' : 'board name';
+          return error(400, 'Enter a ' + field + ' of 1 to ' + limit + ' characters.');
         }
+        if (cardRoute) {
+          const parent = Number(cardRoute[2]);
+          if (!Number.isSafeInteger(parent) || !findBoard.get(owner, id) || !findList.get(id, parent)) {
+            return error(404, 'List not found.');
+          }
+          if (!cardRoute[3]) {
+            if (req.method === 'POST') return reply(201, addCard.get(parent, name));
+            if (req.method === 'GET') return reply(200, listCards.all(parent));
+            return error(405, 'Method not allowed.');
+          }
+          const target = Number(cardRoute[3]);
+          if (!Number.isSafeInteger(target)) return error(404, 'Card not found.');
+          let card;
+          if (req.method === 'PATCH') card = editCard.get(name, parent, target);
+          else if (req.method === 'DELETE') card = deleteCard.get(parent, target);
+          else return error(405, 'Method not allowed.');
+          return card ? reply(200, card) : error(404, 'Card not found.');
+        }
+        const [, , lists, listId] = boardRoute;
         if (lists) {
           if (!findBoard.get(owner, id)) return error(404, 'Board not found.');
           if (!listId) {
-            if (req.method === 'GET') return reply(200, boardLists.all(id));
+            if (req.method === 'GET') {
+              const rows = boardLists.all(id);
+              for (const row of rows) row.cards = listCards.all(row.id);
+              return reply(200, rows);
+            }
             if (req.method === 'POST') return reply(201, addList.get(id, name));
             return error(405, 'Method not allowed.');
           }

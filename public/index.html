@@ -64,6 +64,8 @@
           <button class="remove-list" title="Delete list">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
           </button>
+          <div class="cards"></div>
+          <button class="add-card">+ Add card</button>
         </article>
       </template>
       <div id="empty" hidden>
@@ -83,6 +85,7 @@
       </div>
       <p role="alert"></p>
       <footer>
+        <button type="button" id="delete-card" hidden>Delete card</button>
         <button type="button" id="cancel">Cancel</button>
         <button class="primary" id="save"></button>
       </footer>

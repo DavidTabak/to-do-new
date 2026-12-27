@@ -95,7 +95,7 @@ test('lists stay ordered, private, and scoped to their board', async t => {
   const path = home + '/lists';
   const other = await board('Work', alice) + '/lists';
   const bobs = await board('School', bob) + '/lists';
-  const read = async () => (await call(path, 200, undefined, alice)).data;
+  const read = async () => (await call(path, 200, undefined, alice)).data.map(({id, name}) => ({id, name}));
   assert.deepEqual(await read(), []);
   await call(path, 401);
   await call(path, 404, undefined, bob);
@@ -120,4 +120,41 @@ test('lists stay ordered, private, and scoped to their board', async t => {
   await call(home, 200, {}, alice, {}, 'DELETE');
   await call(path, 404, undefined, alice);
   assert.deepEqual((await call(other, 200, undefined, alice)).data, []);
+});
+
+test('cards persist in their list and only the board owner can manage them', async t => {
+  const {call, credentials, start, stop} = await setup(t);
+  const alice = (await call('signup', 201, credentials)).sid;
+  const bob = (await call('signup', 201, {...credentials, email:'bob@example.com'})).sid;
+  const create = async (path, name) => (await call(path, 201, {name}, alice)).data;
+  const board = await create('boards', 'Home');
+  const lists = 'boards/' + board.id + '/lists';
+  const todo = await create(lists, 'To do');
+  const done = await create(lists, 'Done');
+  const path = lists + '/' + todo.id + '/cards';
+  const other = lists + '/' + done.id + '/cards';
+  await call(path, 401);
+  await call(path, 404, undefined, bob);
+  await call(path, 404, {name:'Test'}, bob);
+  for (const name of [' ', 'x'.repeat(201), null]) await call(path, 400, {name}, alice);
+  const first = await create(path, ' Buy bread ');
+  const second = await create(path, 'Call Sam');
+  assert.equal(first.name, 'Buy bread');
+  const item = path + '/' + first.id;
+  for (const [url, sid] of [[item, bob], [other + '/' + first.id, alice]]) {
+    await call(url, 404, {name:'Changed'}, sid, {}, 'PATCH');
+    await call(url, 404, {}, sid, {}, 'DELETE');
+  }
+  await call(item, 400, {name:''}, alice, {}, 'PATCH');
+  assert.deepEqual((await call(path, 200, undefined, alice)).data, [first, second]);
+  await call(item, 200, {name:'Buy rye bread'}, alice, {}, 'PATCH');
+  await stop();
+  await start();
+  const rows = (await call(lists, 200, undefined, alice)).data;
+  assert.deepEqual(rows[0].cards, [{...first, name:'Buy rye bread'}, second]);
+  assert.deepEqual(rows[1].cards, []);
+  await call(item, 200, {}, alice, {}, 'DELETE');
+  assert.deepEqual((await call(path, 200, undefined, alice)).data, [second]);
+  await call(lists + '/' + todo.id, 200, {}, alice, {}, 'DELETE');
+  await call(path, 404, undefined, alice);
 });

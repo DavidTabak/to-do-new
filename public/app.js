@@ -89,6 +89,19 @@ async function run(task) {
   }
 }
 
+function renderCards(column, listId, cards) {
+  const container = column.querySelector('.cards');
+  container.replaceChildren();
+  for (const card of cards) {
+    const button = document.createElement('button');
+    button.className = 'card';
+    button.dataset.card = card.id;
+    button.textContent = card.name;
+    button.onclick = () => edit('Edit', 'card', card, listId);
+    container.append(button);
+  }
+}
+
 function renderLists(lists) {
   columns.replaceChildren();
   for (const [index, list] of lists.entries()) {
@@ -96,11 +109,15 @@ function renderLists(lists) {
     column.dataset.id = list.id;
     column.classList.add('color-' + ((index + 1) % 5));
     column.querySelector('h2').textContent = list.name;
-    for (const button of column.querySelectorAll('button')) {
+    for (const button of column.querySelectorAll('.edit-list, .remove-list')) {
       const action = button.classList.contains('edit-list') ? 'Rename' : 'Delete';
       button.setAttribute('aria-label', action + ' list ' + list.name);
       button.onclick = () => edit(action, 'list', list);
     }
+    const add = column.querySelector('.add-card');
+    add.setAttribute('aria-label', 'Add card to ' + list.name);
+    add.onclick = () => edit('Add', 'card', null, list.id);
+    renderCards(column, list.id, list.cards);
     columns.append(column);
   }
 }
@@ -144,21 +161,23 @@ async function account(action, data) {
   if (result.email) await listBoards();
 }
 
-function edit(action, type = 'board', item = selected) {
+function edit(action, type = 'board', item = selected, listId) {
   clearErrors();
-  editing = {action, type, item};
+  editing = {action, type, item, listId};
   const deleting = action === 'Delete';
   const title = action + ' ' + type;
   $('#dialog-title').textContent = title + (deleting ? '?' : '');
-  const suffix = type === 'board' ? ' and all its lists' : '';
+  const suffix = {board:' and all its lists and cards', list:' and all its cards', card:''}[type];
   $('#warning').textContent = deleting ? '“' + item.name + '”' + suffix + ' will be permanently deleted.' : '';
   $('#name-field').hidden = itemName.disabled = deleting;
-  $('#name-field label').textContent = type === 'board' ? 'Board name' : 'List name';
-  itemName.placeholder = type === 'board' ? 'e.g. Weekend plans' : 'e.g. In progress';
+  $('#name-field label').textContent = {board:'Board name', list:'List name', card:'Card title'}[type];
+  itemName.placeholder = {board:'e.g. Weekend plans', list:'e.g. In progress', card:'What needs doing?'}[type];
+  itemName.maxLength = type === 'card' ? 200 : 80;
   itemName.value = item?.name ?? '';
-  $('#save').textContent = action === 'Rename' ? 'Save changes' : title;
+  $('#delete-card').hidden = action !== 'Edit';
+  $('#save').textContent = ['Rename', 'Edit'].includes(action) ? 'Save changes' : title;
   $('#save').classList.toggle('danger', deleting);
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
   if (deleting) $('#cancel').focus();
   else itemName.select();
 }
@@ -166,13 +185,21 @@ function edit(action, type = 'board', item = selected) {
 $('#editor').onsubmit = event => {
   event.preventDefault();
   run(async () => {
-    const {action, type, item} = editing;
+    const {action, type, item, listId} = editing;
     const name = itemName.value.trim();
-    const base = type === 'list' ? 'boards/' + selected.id + '/lists' : 'boards';
+    let base = 'boards';
+    if (type !== 'board') base += '/' + selected.id + '/lists';
+    if (type === 'card') base += '/' + listId + '/cards';
     const path = item ? base + '/' + item.id : base;
-    const method = {Create:'POST', Add:'POST', Rename:'PATCH', Delete:'DELETE'}[action];
+    const method = {Create:'POST', Add:'POST', Rename:'PATCH', Edit:'PATCH', Delete:'DELETE'}[action];
     const result = await api(path, method, {name});
     dialog.close();
+    if (type === 'card') {
+      const column = columns.querySelector('[data-id="' + listId + '"]');
+      renderCards(column, listId, await api(base));
+      if (action === 'Edit') return column.querySelector('[data-card="' + result.id + '"]');
+      return column.querySelector('.add-card');
+    }
     if (type === 'list') {
       renderLists(await api(base));
       if (action === 'Rename') return columns.querySelector('[data-id="' + result.id + '"] .edit-list');
@@ -183,6 +210,7 @@ $('#editor').onsubmit = event => {
 };
 dialog.oncancel = event => { if (busy) event.preventDefault(); };
 $('#cancel').onclick = () => dialog.close();
+$('#delete-card').onclick = () => edit('Delete', 'card', editing.item, editing.listId);
 $('#new').onclick = () => edit('Create');
 $('#add-list').onclick = () => edit('Add', 'list', null);
 $('#rename').onclick = () => edit('Rename');
