@@ -114,6 +114,14 @@
           <button type="button" id="add-item">Add</button>
         </div>
       </fieldset>
+      <div id="comments" hidden>
+        <h3>Comments</h3>
+        <div id="thread" role="log" aria-label="Comments"></div>
+        <div id="composer">
+          <textarea id="comment" aria-label="New comment" rows="2" placeholder="Write a comment…" maxlength="2000"></textarea>
+          <button id="post-comment" type="button">Post comment</button>
+        </div>
+      </div>
       <p role="alert"></p>
       <footer>
         <button type="button" id="delete-card" hidden>Delete card</button>

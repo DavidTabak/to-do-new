@@ -50,6 +50,10 @@ Cards show labels, a due date, and checklist progress on the board. Overdue date
 
 When adding or editing a card, check one or more board members under **Assigned to** and save. Uncheck everyone to clear the assignment. Any current member, including a viewer, can be assigned. Removing someone from a board clears their assignments on that board.
 
+## Comment on a card
+
+Open a saved card and scroll to **Comments**. Owners and editors can write up to 2,000 characters and select **Post comment**. Each comment is saved immediately with the author's email and time. Viewers can read the conversation. The thread moves with the card and is deleted with it.
+
 ## Move cards
 
 Drag a card within a list or to another list on the same board. The purple line shows where it will land. On a touchscreen, drag the dotted handle. Press Escape during a drag to cancel.
